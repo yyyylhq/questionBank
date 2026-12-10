@@ -1,0 +1,40 @@
+# Frontend and Maven build output
+node_modules/
+dist/
+coverage/
+target/
+
+# Local environment files
+.env
+.env.*
+.envrc
+!.env.example
+!.env.*.example
+!.env.sample
+!.env.*.sample
+!.env.template
+!.env.*.template
+!.envrc.example
+
+# macOS metadata
+.DS_Store
+.AppleDouble
+._*
+
+# IDE and editor files
+.idea/
+.vscode/
+.settings/
+.classpath
+.project
+*.iml
+*.ipr
+*.iws
+*.swp
+*.swo
+*~
+
+# Logs
+logs/
+*.log
+*.log.*
