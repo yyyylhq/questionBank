@@ -8,6 +8,7 @@ target/
 .env
 .env.*
 .envrc
+mysql.env
 !.env.example
 !.env.*.example
 !.env.sample

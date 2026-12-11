@@ -1,16 +1,23 @@
+<script setup lang="ts">
+import { useAuthStore } from '../stores/auth'
+
+const auth = useAuthStore()
+</script>
+
 <template>
-    <main class="home">
+    <main class="page">
+        <h1>智能题库管理系统</h1>
         <el-card shadow="never">
-            <h1>智能题库管理系统</h1>
-            <p>面向教师和管理员的公共题库平台。</p>
+            <template #header>{{ auth.user?.displayName }}</template>
+            <div class="role-tags">
+                <el-tag
+                    v-for="role in auth.roles"
+                    :key="role.id"
+                    effect="plain"
+                    >{{ role.name }}</el-tag
+                >
+                <span v-if="!auth.roles.length">未分配角色</span>
+            </div>
         </el-card>
     </main>
 </template>
-
-<style scoped>
-.home {
-    max-width: 48rem;
-    margin: 4rem auto;
-    padding: 0 1rem;
-}
-</style>

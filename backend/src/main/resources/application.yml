@@ -1,0 +1,37 @@
+spring:
+    application:
+        name: question-bank-backend
+    servlet:
+        multipart:
+            max-file-size: 5MB
+            max-request-size: 6MB
+    sql:
+        init:
+            mode: never
+    datasource:
+        hikari:
+            connection-init-sql: "SET time_zone = '+00:00'"
+
+mybatis-plus:
+    mapper-locations: classpath*:/mapper/**/*.xml
+    type-handlers-package: com.questionbank.common.mybatis
+    configuration:
+        map-underscore-to-camel-case: true
+        log-impl: org.apache.ibatis.logging.slf4j.Slf4jImpl
+
+springdoc:
+    api-docs:
+        enabled: false
+    swagger-ui:
+        enabled: false
+
+logging:
+    pattern:
+        console: "%d{yyyy-MM-dd'T'HH:mm:ss.SSSXXX} %-5level [%thread] %logger{36} - %msg%n"
+
+question-bank:
+    jwt:
+        issuer: ${JWT_ISSUER:question-bank}
+        audience: ${JWT_AUDIENCE:question-bank-api}
+        public-key: ${JWT_PUBLIC_KEY:}
+        private-key: ${JWT_PRIVATE_KEY:}

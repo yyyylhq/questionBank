@@ -1,0 +1,148 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.questionbank.taxonomy.mapper.TaxonomyMapper">
+    <resultMap id="nodeRow" type="com.questionbank.taxonomy.entity.TaxonomyRow">
+        <constructor>
+            <idArg column="id" javaType="_long"/>
+            <arg column="parent_id" javaType="java.lang.Long"/>
+            <arg column="code" javaType="java.lang.String"/>
+            <arg column="name" javaType="java.lang.String"/>
+            <arg column="sort_order" javaType="_long"/>
+            <arg column="is_active" javaType="_boolean"/>
+            <arg column="next_child_no" javaType="java.math.BigInteger"/>
+        </constructor>
+    </resultMap>
+
+    <sql id="columns">
+        id,
+        <choose>
+            <when test="level.parentColumn != null">${level.parentColumn}</when>
+            <otherwise>NULL</otherwise>
+        </choose> AS parent_id,
+        code, name, sort_order, is_active,
+        <choose>
+            <when test="level.counter">next_child_no</when>
+            <otherwise>NULL AS next_child_no</otherwise>
+        </choose>
+    </sql>
+
+    <select id="find" resultMap="nodeRow">
+        SELECT <include refid="columns"/>
+        FROM ${level.table} WHERE id = #{id}
+    </select>
+
+    <select id="lock" resultMap="nodeRow">
+        SELECT <include refid="columns"/>
+        FROM ${level.table} WHERE id = #{id}
+        <choose>
+            <when test="exclusive">FOR UPDATE</when>
+            <otherwise>FOR SHARE</otherwise>
+        </choose>
+    </select>
+
+    <select id="list" resultMap="nodeRow">
+        SELECT <include refid="columns"/>
+        FROM ${level.table}
+        <where>
+            <if test="parentId != null">${level.parentColumn} = #{parentId}</if>
+            <if test="active != null">AND is_active = #{active}</if>
+        </where>
+        ORDER BY sort_order, id
+    </select>
+
+    <select id="pageSections" resultMap="nodeRow">
+        SELECT section.id, section.subject_id AS parent_id, section.code, section.name,
+               section.sort_order, section.is_active, section.next_child_no
+        FROM knowledge_section section
+        JOIN subject ON subject.id = section.subject_id
+        JOIN education_stage stage ON stage.id = subject.stage_id
+        <where>
+            <if test="subjectId != null">section.subject_id = #{subjectId}</if>
+            <if test="active != null">AND section.is_active = #{active}</if>
+            <if test="enabledPathOnly">
+                AND section.is_active = 1 AND subject.is_active = 1 AND stage.is_active = 1
+            </if>
+        </where>
+        ORDER BY section.sort_order, section.id
+    </select>
+
+    <select id="treeRows" resultMap="nodeRow">
+        SELECT node.id,
+        <choose>
+            <when test="level.parentColumn != null">node.${level.parentColumn}</when>
+            <otherwise>NULL</otherwise>
+        </choose> AS parent_id,
+        node.code, node.name, node.sort_order, node.is_active, NULL AS next_child_no
+        FROM ${level.table} node
+        <if test="level.name() == 'CATEGORY'">
+            JOIN knowledge_point point ON point.id = node.knowledge_point_id
+        </if>
+        <choose>
+            <when test="level.name() == 'CATEGORY'">
+                JOIN knowledge_section section ON section.id = point.knowledge_section_id
+            </when>
+            <when test="level.name() == 'POINT'">
+                JOIN knowledge_section section ON section.id = node.knowledge_section_id
+            </when>
+        </choose>
+        <choose>
+            <when test="level.name() == 'CATEGORY' or level.name() == 'POINT'">
+                JOIN subject ON subject.id = section.subject_id
+            </when>
+            <when test="level.name() == 'SECTION'">
+                JOIN subject ON subject.id = node.subject_id
+            </when>
+        </choose>
+        <where>
+            <if test="stageId != null">
+                AND
+                <choose>
+                    <when test="level.name() == 'STAGE'">node.id</when>
+                    <when test="level.name() == 'SUBJECT'">node.stage_id</when>
+                    <otherwise>subject.stage_id</otherwise>
+                </choose> = #{stageId}
+            </if>
+            <if test="subjectId != null">
+                AND
+                <choose>
+                    <when test="level.name() == 'STAGE'">
+                        node.id = (SELECT stage_id FROM subject WHERE id = #{subjectId})
+                    </when>
+                    <when test="level.name() == 'SUBJECT'">node.id = #{subjectId}</when>
+                    <otherwise>subject.id = #{subjectId}</otherwise>
+                </choose>
+            </if>
+            <if test="enabledOnly">AND node.is_active = 1</if>
+        </where>
+        ORDER BY node.sort_order, node.id
+    </select>
+
+    <select id="lockEnabledChild" resultType="long">
+        SELECT id FROM ${level.table}
+        WHERE ${level.parentColumn} = #{parentId} AND is_active = 1
+        LIMIT 1 FOR SHARE
+    </select>
+
+    <select id="existsSubjectCode" resultType="boolean">
+        SELECT EXISTS (SELECT 1 FROM subject WHERE code = #{code})
+    </select>
+
+    <insert id="insert" useGeneratedKeys="true" keyProperty="node.id" keyColumn="id">
+        INSERT INTO ${level.table} (${level.parentColumn}, code, name, sort_order)
+        VALUES (#{node.parentId}, #{node.code}, #{node.name}, #{node.sortOrder})
+    </insert>
+
+    <update id="advance">
+        UPDATE ${level.table} SET next_child_no = #{next} WHERE id = #{id}
+    </update>
+
+    <update id="updateDetails">
+        UPDATE ${level.table}
+        SET name = #{name}<if test="sortOrder != null">, sort_order = #{sortOrder}</if>
+        WHERE id = #{id}
+    </update>
+
+    <update id="updateStatus">
+        UPDATE ${level.table} SET is_active = #{active} WHERE id = #{id}
+    </update>
+</mapper>

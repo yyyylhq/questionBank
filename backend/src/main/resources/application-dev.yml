@@ -1,0 +1,19 @@
+spring:
+    datasource:
+        url: ${SPRING_DATASOURCE_URL:jdbc:mysql://127.0.0.1:3306/question_bank}
+        username: ${SPRING_DATASOURCE_USERNAME}
+        password: ${SPRING_DATASOURCE_PASSWORD}
+
+server:
+    address: 127.0.0.1
+
+logging:
+    level:
+        com.questionbank.taxonomy.mapper: DEBUG
+        com.questionbank.user.mapper: INFO
+
+springdoc:
+    api-docs:
+        enabled: true
+    swagger-ui:
+        enabled: true

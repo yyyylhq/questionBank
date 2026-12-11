@@ -1,0 +1,6 @@
+# Local TLS/JWT key material
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
