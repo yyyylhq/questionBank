@@ -33,6 +33,16 @@ public final class IamDtos {
     public record ChangeStatus(@NotNull Boolean active) {
     }
 
+    public record SubjectGrant(String role, String stage, String subject) {}
+
+    public record MyPermissions(boolean admin, boolean reviewEnabled, boolean excludesOwn,
+                                List<SubjectGrant> grants) {}
+
+    public record SubjectScopes(
+            @NotNull List<@NotNull @Positive Long> upload,
+            @NotNull List<@NotNull @Positive Long> review) {
+    }
+
     public record ReplaceRoles(@NotNull @Size(max = 100) List<@NotNull @Positive Long> roleIds) {
     }
 

@@ -86,9 +86,11 @@ class ImageResources {
                     JOIN question q ON q.id = v.question_id
                     WHERE r.file_resource_id = f.id AND q.is_deleted = 0 AND
                         (q.created_by = ? OR (v.status = 'APPROVED' AND q.current_version_id = v.id)
-                            OR (? AND v.status = 'PENDING' AND (NOT ? OR (q.created_by<>? AND v.created_by<>?))))
+                            OR (? AND v.status = 'PENDING' AND %s AND (NOT ? OR (q.created_by<>? AND v.created_by<>?))))
                 ))
-                """).params(id, user, admin, user, reviewer != null, reviewer != null && reviewer.excludesOwn(), user, user)
+                """.formatted(ReviewAccess.SUBJECT_ALLOWED))
+                .params(id, user, admin, user, reviewer != null, admin, user,
+                        reviewer != null && reviewer.excludesOwn(), user, user)
                 .query((rs, row) -> new Metadata(rs.getString(1), rs.getString(2), rs.getString(3)))
                 .optional().orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "图片不存在"));
         try {

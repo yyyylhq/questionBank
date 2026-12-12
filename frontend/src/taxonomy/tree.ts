@@ -67,8 +67,6 @@ export function taxonomyActions(canWrite: boolean, node: TreeNode) {
     const canCreate =
         node.level !== 'category' &&
         node.active &&
-        (node.level !== 'stage' ||
-            node.code === 'JUNIOR' ||
-            node.code === 'SENIOR')
-    return { create: canWrite && canCreate, edit: canWrite && editable }
+        (node.level !== 'stage' || canWrite)
+    return { create: canCreate, edit: canWrite && editable }
 }

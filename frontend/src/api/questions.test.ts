@@ -1,6 +1,13 @@
 import { afterEach, expect, it } from 'vitest'
 import { http } from './http'
-import { copyDraft, saveDraft, submitDraft, type Draft } from './questions'
+import {
+    listDrafts,
+    pendingReviews,
+    copyDraft,
+    saveDraft,
+    submitDraft,
+    type Draft,
+} from './questions'
 
 const original = http.defaults.adapter
 afterEach(() => {
@@ -55,4 +62,53 @@ it('保留 BIGINT 字符串，并按不同动作发送草稿快照与修订', as
         ],
         ['post', `${version}/submit`, { revision: draft.body.revision }],
     ])
+})
+
+it('我的题目一次请求全部可见题目，权限由服务端判断', async () => {
+    const data = Array.from({ length: 100 }, (_, i) => ({
+        questionId: String(i + 1),
+        text: '题干',
+        status: 'DRAFT',
+        versionId: String(i + 1),
+        subject: '语文',
+        grade: '七年级',
+        type: '简答题',
+        uploader: 'demo2',
+    }))
+    http.defaults.adapter = async (config) => {
+        expect(config.method).toBe('get')
+        expect(config.url).toBe('/questions')
+        expect(config.params).toBeUndefined()
+        return {
+            config,
+            status: 200,
+            statusText: 'OK',
+            headers: {},
+            data: { code: 'OK', data },
+        }
+    }
+    expect(await listDrafts()).toEqual(data)
+})
+
+it('待审队列不限制为第一页，保留代提交账号及历史空值', async () => {
+    const rows = Array.from({ length: 31 }, (_, index) => ({
+        questionId: String(31 - index),
+        versionId: String(31 - index),
+        text: '题干',
+        uploader: 'demo2',
+        submitter: index === 0 ? 'admin' : null,
+        submittedAt: '2026-12-12 18:28:16',
+    }))
+    http.defaults.adapter = async (config) => {
+        expect(config.url).toBe('/reviews/pending')
+        expect(config.params).toBeUndefined()
+        return {
+            config,
+            status: 200,
+            statusText: 'OK',
+            headers: {},
+            data: { code: 'OK', data: rows },
+        }
+    }
+    expect(await pendingReviews()).toEqual(rows)
 })

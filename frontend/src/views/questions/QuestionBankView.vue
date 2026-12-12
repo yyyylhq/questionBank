@@ -2,10 +2,6 @@
 import { computed, onMounted, ref } from 'vue'
 import type { JSONContent } from '@tiptap/core'
 import { apiData, http } from '../../api/http'
-import {
-    getClassificationTree,
-    type ClassificationBranch,
-} from '../../api/taxonomy'
 import { questionError, type Lookups } from '../../api/questions'
 import QuestionEditor from '../../components/editor/QuestionEditor.vue'
 import { useQuestionImages } from './useQuestionImages'
@@ -32,7 +28,8 @@ interface Published {
     options: { content: JSONContent; correct: boolean }[]
 }
 
-const tree = ref<ClassificationBranch[]>([])
+type PathNode = { id: string; name: string }
+const paths = ref<PathNode[][]>([])
 const metadata = ref<Lookups>({ grades: [], types: [], schools: [] })
 const hits = ref<Hit[]>([])
 const total = ref(0)
@@ -55,18 +52,17 @@ function reset() {
 const choices = computed(() => {
     type Entry = { id: string; label: string }
     const levels: Entry[][] = [[], [], [], [], []]
-    function walk(
-        nodes: ClassificationBranch[],
-        depth: number,
-        prefix: string,
-    ) {
-        nodes.forEach((node) => {
-            const label = prefix ? `${prefix} / ${node.name}` : node.name
-            levels[depth]?.push({ id: String(node.id), label })
-            walk(node.children, depth + 1, label)
+    const seen = levels.map(() => new Set<string>())
+    for (const path of paths.value) {
+        const names: string[] = []
+        path.forEach(({ id, name }, depth) => {
+            names.push(name)
+            if (!seen[depth].has(id)) {
+                seen[depth].add(id)
+                levels[depth].push({ id, label: names.join(' / ') })
+            }
         })
     }
-    walk(tree.value, 0, '')
     const lookup = (items: Lookups[keyof Lookups]) =>
         items.map((item) => ({ id: item.id, label: item.name }))
     return [
@@ -98,11 +94,13 @@ const { images, preload, downloadable } = useQuestionImages()
 onMounted(async () => {
     try {
         const [classification, lookups] = await Promise.all([
-            getClassificationTree({}),
+            apiData<PathNode[][]>(
+                http.get('/question-bank/classification-paths'),
+            ),
             apiData<Lookups>(http.get('/question-bank/lookups')),
             search(1),
         ])
-        tree.value = classification
+        paths.value = classification
         metadata.value = lookups
     } catch (failure) {
         error.value = questionError(failure)
@@ -225,7 +223,11 @@ async function show(id: string) {
             <el-table-column prop="difficulty" label="难度" />
             <el-table-column label="操作">
                 <template #default="{ row }">
-                    <el-button link :disabled="detailBusy" @click="show(row.id)"
+                    <el-button
+                        plain
+                        type="primary"
+                        :disabled="detailBusy"
+                        @click="show(row.id)"
                         >详情</el-button
                     >
                 </template>

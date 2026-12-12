@@ -11,7 +11,7 @@ import {
 } from './documents'
 import { emptyDocument, questionExtensions } from './extensions'
 import { clipboardImageFiles, LocalImages } from './images'
-import { samples } from '../../views/editor/fixtures'
+import { samples } from './editorFixtures'
 import { excelHtml, wordHtml } from './officeFixtures'
 
 const extensions = () => questionExtensions(new LocalImages(), () => {})

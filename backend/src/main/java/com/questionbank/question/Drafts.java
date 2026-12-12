@@ -26,7 +26,8 @@ class Drafts {
     record Lookup(String id, String name, String code, String stageId) {}
     record Lookups(List<Lookup> grades, List<Lookup> types, List<Lookup> schools) {}
     record Draft(String questionId, String versionId, String status, long versionNo, Body body) {}
-    record Summary(String questionId, String versionId, String status, String text) {}
+    record Summary(String questionId, String versionId, String status, String text,
+                   String subject, String grade, String type, String uploader, String subjectId) {}
     private record Path(long stage, long subject) {}
     private record Document(String type, Long optionId, QuestionDocument.Data data) {}
 
@@ -36,6 +37,17 @@ class Drafts {
     Drafts(JdbcClient db, JsonMapper json) {
         this.db = db;
         this.json = json;
+    }
+
+    List<Long> uploadSubjects(long user, boolean admin) {
+        return db.sql("""
+                SELECT s.id FROM subject s JOIN education_stage e ON e.id=s.stage_id
+                WHERE s.is_active=1 AND e.is_active=1 AND (? OR EXISTS (
+                    SELECT 1 FROM iam_user_subject_scope g JOIN iam_user_role ur ON ur.id=g.user_role_id
+                    JOIN iam_role r ON r.id=ur.role_id
+                    WHERE ur.user_id=? AND r.code='UPLOADER' AND g.subject_id=s.id
+                ))
+                """).params(admin, user).query(Long.class).list();
     }
 
     Lookups lookups() {
@@ -48,22 +60,30 @@ class Drafts {
                         .query((r, n) -> new Lookup(r.getString(1), r.getString(2), null, null)).list());
     }
 
-    List<Summary> mine(long user, int page, String status) {
+    List<Summary> mine(long user, boolean admin, Integer page, String status) {
         if (status != null && !List.of("DRAFT", "PENDING", "APPROVED", "REJECTED").contains(status)) {
             throw bad("版本状态无效");
         }
-        return db.sql("""
-                SELECT q.id,v.id,v.status,LEFT(v.content_text,120) FROM question q
-                JOIN question_version v ON v.id=q.latest_version_id
-                WHERE q.created_by=? AND q.is_deleted=0 AND (? IS NULL OR v.status=?) ORDER BY q.id DESC LIMIT 30 OFFSET ?
-                """).params(user, status, status, 30L * (Math.max(1, page) - 1))
-                .query((r, n) -> new Summary(r.getString(1), r.getString(2), r.getString(3), r.getString(4))).list();
+        String sql = """
+                SELECT q.id,v.id,v.status,LEFT(v.content_text,120),s.name,g.name,t.name,u.username,s.id
+                FROM question q JOIN question_version v ON v.id=q.latest_version_id
+                JOIN subject s ON s.id=v.subject_id
+                JOIN grade g ON g.id=v.min_grade_id
+                JOIN question_type t ON t.id=v.question_type_id
+                JOIN iam_user u ON u.id=q.created_by
+                WHERE (q.created_by=? OR ?) AND q.is_deleted=0 AND (? IS NULL OR v.status=?)
+                ORDER BY q.id DESC
+                """;
+        var query = db.sql(page == null ? sql : sql + " LIMIT 30 OFFSET ?").params(user, admin, status, status);
+        if (page != null) query.param(30L * (Math.max(1, page) - 1));
+        return query.query((r, n) -> new Summary(r.getString(1), r.getString(2), r.getString(3), r.getString(4),
+                r.getString(5), r.getString(6), r.getString(7), r.getString(8), r.getString(9))).list();
     }
 
     @Transactional
-    Draft create(long user, Body body) {
+    Draft create(long user, boolean admin, Body body) {
         long question = insert("INSERT INTO question(created_by) VALUES (?)", user);
-        long version = save(question, null, user, body);
+        long version = save(question, null, user, admin, body);
         db.sql("UPDATE question SET latest_version_id=? WHERE id=?").params(version, question).update();
         return read(question, version, user, false);
     }
@@ -76,7 +96,7 @@ class Drafts {
                 """).params(version, question).query(LocalDateTime.class).optional()
                 .orElseThrow(() -> conflict("仅可编辑草稿"));
         if (!revision.toString().equals(body.revision())) throw conflict("草稿已变更，请重新载入");
-        save(question, version, user, body);
+        save(question, version, user, admin, body);
         return read(question, version, user, admin);
     }
 
@@ -100,16 +120,57 @@ class Drafts {
                 .optional().orElseThrow(Drafts::missing);
     }
 
+    record ReviewMetadata(String stage, String subject, String grade, String questionType, String school,
+                          String owner, String author, String submitter, String createdAt, String versionCreatedAt,
+                          String updatedAt, String submittedAt) {}
+    record CategoryPath(String id, String code, String section, String point, String category) {}
+    record PreviousReview(int versionNo, String reviewer, String decision, String comment, String reviewedAt) {}
+    record ReviewDetail(String questionId, String versionId, String status, long versionNo, Body body,
+                        ReviewMetadata metadata, List<CategoryPath> categories, List<PreviousReview> history) {}
+
     @Transactional(readOnly = true)
-    Draft reviewDetail(long question, long version, ReviewAccess.Reviewer reviewer) {
-        var row = db.sql("""
-                SELECT v.id FROM question_version v JOIN question q ON q.id=v.question_id
+    ReviewDetail reviewDetail(long question, long version, ReviewAccess.Reviewer reviewer) {
+        var metadata = db.sql("""
+                SELECT e.name,s.name,g.name,t.name,sc.name,owner.username,author.username,submitter.username,
+                       q.created_at,v.created_at,v.updated_at,v.submitted_at
+                FROM question_version v JOIN question q ON q.id=v.question_id
+                JOIN education_stage e ON e.id=v.stage_id JOIN subject s ON s.id=v.subject_id
+                JOIN grade g ON g.id=v.min_grade_id JOIN question_type t ON t.id=v.question_type_id
+                LEFT JOIN school sc ON sc.id=v.school_id
+                JOIN iam_user owner ON owner.id=q.created_by JOIN iam_user author ON author.id=v.created_by
+                LEFT JOIN iam_user submitter ON submitter.id=v.submitted_by
                 WHERE q.id=? AND v.id=? AND q.is_deleted=0 AND v.status='PENDING'
                     AND (NOT ? OR (q.created_by<>? AND v.created_by<>?))
-                """).params(question, version, reviewer.excludesOwn(), reviewer.id(), reviewer.id())
-                .query(Long.class).optional();
-        if (row.isEmpty()) throw missing();
-        return read(question, version, reviewer.id(), true);
+                    AND %s
+                """.formatted(ReviewAccess.SUBJECT_ALLOWED))
+                .params(question, version, reviewer.excludesOwn(), reviewer.id(), reviewer.id(),
+                        reviewer.admin(), reviewer.id())
+                .query((r, n) -> new ReviewMetadata(r.getString(1), r.getString(2), r.getString(3), r.getString(4),
+                        r.getString(5), r.getString(6), r.getString(7), r.getString(8), r.getString(9),
+                        r.getString(10), r.getString(11), r.getString(12))).optional().orElseThrow(Drafts::missing);
+        var draft = read(question, version, reviewer.id(), true);
+        var categories = db.sql("""
+                SELECT c.id,c.code,k.name,p.name,c.name FROM question_category c
+                JOIN knowledge_point p ON p.id=c.knowledge_point_id
+                JOIN knowledge_section k ON k.id=p.knowledge_section_id
+                WHERE c.id=? OR c.id IN (
+                    SELECT category_id FROM question_secondary_category WHERE question_version_id=?
+                ) ORDER BY c.id
+                """).params(Long.parseLong(draft.body().primaryCategoryId()), version)
+                .query((r, n) -> new CategoryPath(r.getString(1), r.getString(2), r.getString(3),
+                        r.getString(4), r.getString(5))).list();
+        var history = db.sql("""
+                SELECT v.version_no,u.username,r.decision,r.comment,r.reviewed_at
+                FROM question_review r JOIN question_version v ON v.id=r.question_version_id
+                JOIN iam_user u ON u.id=r.reviewed_by
+                WHERE v.question_id=? AND v.version_no<? AND (? OR r.reviewed_by=?) AND %s
+                ORDER BY v.version_no DESC
+                """.formatted(ReviewAccess.SUBJECT_ALLOWED))
+                .params(question, draft.versionNo(), reviewer.admin(), reviewer.id(), reviewer.admin(), reviewer.id())
+                .query((r, n) -> new PreviousReview(r.getInt(1), r.getString(2), r.getString(3),
+                        r.getString(4), r.getString(5))).list();
+        return new ReviewDetail(draft.questionId(), draft.versionId(), draft.status(), draft.versionNo(),
+                draft.body(), metadata, categories, history);
     }
 
     @Transactional(readOnly = true)
@@ -133,7 +194,7 @@ class Drafts {
         if (newQuestion) question = insert("INSERT INTO question(created_by) VALUES (?)", user);
         long number = db.sql("SELECT COALESCE(MAX(version_no),0)+1 FROM question_version WHERE question_id=?")
                 .param(question).query(Long.class).single();
-        long version = save(question, null, user, original.body(), number, source);
+        long version = save(question, null, user, admin, original.body(), number, source);
         db.sql("UPDATE question SET latest_version_id=? WHERE id=?").params(version, question).update();
         return read(question, version, user, admin);
     }
@@ -165,9 +226,9 @@ class Drafts {
             throw bad("参考答案不能为空");
         }
         // Revalidate the entire snapshot and its current taxonomy and resource state while the question is locked.
-        save(question, version, user, body);
-        db.sql("UPDATE question_version SET status='PENDING',submitted_at=CURRENT_TIMESTAMP(6) WHERE id=? AND status='DRAFT'")
-                .param(version).update();
+        save(question, version, user, admin, body);
+        db.sql("UPDATE question_version SET status='PENDING',submitted_at=CURRENT_TIMESTAMP(6),submitted_by=? WHERE id=? AND status='DRAFT'")
+                .params(user, version).update();
         return read(question, version, user, admin);
     }
 
@@ -188,13 +249,21 @@ class Drafts {
         if (!admin && owner != user) throw missing();
     }
 
-    private long save(long question, Long version, long user, Body body) {
-        return save(question, version, user, body, 1, version);
+    private long save(long question, Long version, long user, boolean admin, Body body) {
+        return save(question, version, user, admin, body, 1, version);
     }
 
-    private long save(long question, Long version, long user, Body body, long number, Long resourceSource) {
+    private long save(long question, Long version, long user, boolean admin, Body body, long number, Long resourceSource) {
         long primary = QuestionDocument.id(body.primaryCategoryId());
         Path path = path(primary);
+        if (!admin) {
+            requireUploadScope(user, path.subject());
+            if (version != null) {
+                long previous = db.sql("SELECT subject_id FROM question_version WHERE id=? FOR SHARE")
+                        .param(version).query(Long.class).single();
+                if (previous != path.subject()) requireUploadScope(user, previous);
+            }
+        }
         var secondary = new TreeSet<Long>();
         if (body.secondaryCategoryIds() != null) {
             if (body.secondaryCategoryIds().size() > 100) throw bad("副题型过多");
@@ -286,6 +355,16 @@ class Drafts {
                     INSERT INTO question_version_resource(question_version_id,file_resource_id,document_type,option_id)
                     VALUES (?,?,?,?)
                     """).params(version, id, document.type(), document.optionId()).update();
+        }
+    }
+
+    private void requireUploadScope(long user, long subject) {
+        if (db.sql("""
+                SELECT g.subject_id FROM iam_user_subject_scope g JOIN iam_user_role ur ON ur.id=g.user_role_id
+                JOIN iam_role r ON r.id=ur.role_id
+                WHERE ur.user_id=? AND r.code='UPLOADER' AND g.subject_id=? FOR SHARE
+                """).params(user, subject).query(Long.class).optional().isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "没有该学段和科目的上传权限，请联系管理员授权。");
         }
     }
 

@@ -82,12 +82,6 @@ export function createAppRouter(
                 meta: { requiresAuth: true },
                 component: () => import('../views/ForbiddenView.vue'),
             },
-            {
-                path: '/editor-playground',
-                name: 'editor-playground',
-                component: () =>
-                    import('../views/editor/EditorPlaygroundView.vue'),
-            },
             { path: '/:pathMatch(.*)*', redirect: { name: 'home' } },
         ],
     })

@@ -80,12 +80,13 @@ cd backend
 
 ### IAM API
 
-所有接口使用统一响应 `{code, message, data}`。除登录外，使用 `Authorization: Bearer <accessToken>`。管理员可以同时拥有上传和审核角色，`@CanReviewQuestions` 允许 ADMIN 和 REVIEWER 进入后续审核模块。管理员可审核自己上传的题目，题目审核流程和审核范围校验留待该模块实现。
+所有接口使用统一响应 `{code, message, data}`。除登录外，使用 `Authorization: Bearer <accessToken>`。管理员可以同时拥有上传和审核角色，`@CanReviewQuestions` 允许 ADMIN 和 REVIEWER 进入后续审核模块。管理员可审核自己上传的题目。
 
 | 接口 | 权限和请求 |
 | --- | --- |
 | `POST /api/auth/login` | 公开，提交 `username`、`password`，返回 RSA 签名的访问令牌和用户资料 |
 | `GET /api/auth/me` | 已认证，返回本人资料和当前角色 |
+| `GET /api/auth/me/permissions` | 已认证，返回本人有效学段科目授权、管理员标志和审核限制 |
 | `POST /api/auth/change-password` | 已认证，提交 `currentPassword`、`newPassword` |
 | `GET /api/users?page=1&size=20` | ADMIN，分页查询，最大每页 100 条 |
 | `GET /api/users/{id}` | ADMIN，查询用户资料 |
@@ -95,6 +96,12 @@ cd backend
 | `GET /api/users/{id}/roles` | ADMIN，查询用户当前角色 |
 | `PUT /api/users/{id}/roles` | ADMIN，以 `roleIds` 替换该用户的角色集合，重复 ID 合并，空数组撤销全部关联 |
 | `GET /api/roles` | ADMIN，读取数据库预置角色 |
+| `GET /api/users/{id}/subject-scopes`、`PUT /api/users/{id}/subject-scopes` | ADMIN，读取或整体替换上传、审核科目 ID 数组，格式为 `{"upload":[],"review":[]}` |
+| `GET /api/questions/upload-subjects` | 查询当前账号可上传的科目 ID |
+
+V3 库需先执行 [V4 授权迁移](database/migrations/V4__user_subject_scope.sql)。管理员在「用户管理 → 授权范围」按学段勾选科目。每个科目只属于一个学段，同名科目分别授权。上传和审核权限独立，空范围默认禁止操作，新科目不会自动授权。撤销角色时同时清除对应范围。管理员不受限制。
+
+上传权限覆盖草稿创建、修改、复制及提交。授权收回后，本人已有题目仍能查看。审核权限覆盖队列、待审详情、配图、审核操作和审核记录，并与部署配置叠加生效。公共题库阅读权限保持不变。
 
 新密码至少 12 个字符，包含字母和数字或符号，最多 72 个 UTF-8 字节。密码使用 BCrypt 存储。登录签发 15 分钟访问令牌，`sub` 为用户 ID。受保护请求在验签及检查有效期和签发方后，还会验证 audience 并查询当前账号与角色。停用账号返回 401，缺少相应角色返回 403。
 
@@ -104,7 +111,7 @@ IAM 集成测试与数据访问测试同用 `./mvnw -Pmysql-it verify`。测试�
 
 ### 五级分类 API
 
-以下路径以 `/api/taxonomy` 为前缀。ADMIN 可以读写分类。UPLOADER 和 REVIEWER 仅能读取整条父链均已启用的分类。
+以下路径以 `/api/taxonomy` 为前缀。ADMIN 可以读写分类。UPLOADER 和 REVIEWER 仅能查看授权科目下已启用的分类，并在范围内新增板块、知识点和题型。双角色账号使用上传和审核授权的并集，未授权时列表为空。公共题库通过 `GET /api/question-bank/classification-paths` 获取已发布题目使用的主副题型路径。编辑和启停操作仍仅供管理员使用。升级已有 V1 数据库时先执行 `database/migrations/V2__custom_taxonomy.sql`。
 
 | 方法及路径 | 功能 |
 | --- | --- |
@@ -115,40 +122,45 @@ IAM 集成测试与数据访问测试同用 `./mvnw -Pmysql-it verify`。测试�
 | `GET /sections/{sectionId}/points` | 查询板块下的知识点 |
 | `GET /points/{pointId}/categories` | 查询知识点下的题型 |
 | `GET /tree` | 查询五级树，可选 `stageId`、`subjectId`、`active` |
-| `POST /stages/{stageId}/subjects` | 创建科目，当前支持已明确编码的高中语文和初中语文 |
+| `POST /stages` | 管理员创建学段 |
+| `POST /stages/{stageId}/subjects` | 管理员创建科目，需另传全库唯一、区分大小写的 `code`（1 至 16 位英文字母或数字） |
+| `DELETE /stages/{id}`、`DELETE /subjects/{id}`、`DELETE /sections/{id}` | 管理员删除空学段、空科目、空板块，有引用时返回 409 |
 | `POST /subjects/{subjectId}/sections` | 创建板块 |
 | `POST /sections/{sectionId}/points` | 创建知识点 |
 | `POST /points/{pointId}/categories` | 创建题型 |
 | `PUT /sections/{id}`、`PUT /points/{id}`、`PUT /categories/{id}` | 修改名称或排序 |
 | `PATCH /sections/{id}/status`、`PATCH /points/{id}/status`、`PATCH /categories/{id}/status` | 启用或停用，提交 `{"active":true}` 或 `{"active":false}` |
 
-新增和修改请求接收 `name` 和可选的 `sortOrder`。父级由创建路径确定。高中、初中语文编码分别为 `A`、`a`。板块、知识点及题型由系统在同一事务锁定父节点，读取并递增 `next_child_no`，例如生成 `A-0-0-0`。
+新增和修改请求接收 `name` 和可选的 `sortOrder`。父级由创建路径确定。板块、知识点及题型由系统在同一事务锁定父节点，读取并递增 `next_child_no`，例如生成 `A-0-0-0`。
 
 管理员读取时可以省略 `active` 查看全部状态。树查询 `active=true` 返回完整启用路径，`active=false` 返回停用分支和定位所需的祖先。普通角色请求查看停用项时返回 403。分类树按层批量读取，每次最多五条查询。
 
 父分类存在启用的子分类时，当前停用请求返回 409，需从叶节点向上操作。重新启用分类前要求其祖先均已启用。停用保留题目的主副题型引用和历史数据。已发布题目的展示及审核策略仍以业务规则待确认项为准。
 
-前端分类管理位于 `/taxonomy`。选择学段后可进一步按科目缩小范围，管理员还可以筛选停用分支。详情中的子分类数量按当前筛选结果计算。新增操作以左侧选中的分类为父级，编码由后端生成。分类接口当前未提供创建或修改时间，因此页面仅展示接口返回的详情字段。
+前端分类管理位于 `/taxonomy`。选择学段后可进一步按科目缩小范围，管理员还可以筛选停用分支。详情中的子分类数量按当前筛选结果计算。新增操作以左侧选中的分类为父级，科目编码由管理员填写，其余编码由后端生成。分类接口当前未提供创建或修改时间，因此页面仅展示接口返回的详情字段。
 
-### 题目内容编辑器原型
+### 题目内容编辑器
 
-打开 `/editor-playground` 可独立试用题干、答案和解析三个编辑器。原型页面无需后端服务。编辑只保留在当前页面，刷新恢复示例。可以复制原型 JSON 到本地，之后再粘贴导入三个编辑器。
+通过「我的题目」新建或编辑草稿。题干、答案和解析采用 Tiptap 文档，图片节点使用资源 ID。通过「保存草稿」手动保存。
 
-- **原型 JSON** 的每个字段包含 `{format: "question-editor-prototype-v1", document, images}`。文档用 `resourceId` 引用图片。临时图片的 Data URL 仅保存在原型资产表 `images` 中，单张上限为 5 MiB。
-- **V1 JSON** 的 `content`、`answer`、`analysis` 分别是 Tiptap `doc` 对象。导出时校验数据库 V1 的节点及标记。列表、删除线、原型图片和自定义图片排版无法按当前 V1 契约表达，会明确提示并保留原型内容。真实图片节点使用资源 ID，生产接入可提供 `ImageResources` 适配器解析和写入。
 - 公式节点保存原始 `attrs.latex`。点击已有公式可查看和编辑源码。工具栏的表格按钮插入 3×3 表格，随后可增删行列、合并拆分和调整列宽。
 - 剪贴板 HTML 按白名单重建，保留可读文字、支持的格式以及合法的合并跨度。嵌套表格降为文字，无法形成有效网格的表格降为段落。模拟的 Excel 和 Word 片段见 `frontend/src/components/editor/officeFixtures.ts`。
-
-本原型没有题目保存接口、自动保存或图片上传服务。
 
 本次使用独立的两行测试工作簿和测试文档，从 macOS Excel 16.115.2、Word 16.115.3 提取原生剪贴板 HTML，再送入 Chrome 编辑器的粘贴事件。Excel 样本保留两行两列跨度，Word 样本保留两列跨度。其他 Office 版本或复杂版式仍需单独验证。
 
 ## V1 题目录入与审核工作台
 
+待审详情按版本展示内容、主副题型完整路径与编码、学段、科目、最低适用年级、作答形式、难度、来源及创建和提交记录。历史审核信息遵循审核记录权限，管理员可查看该题过往审核，普通审核员仅可查看授权范围内本人作出的审核。审核页面的时间按北京时间显示。
+
+个人中心提供只读权限清单，按模块显示授权状态、可用操作和科目。管理员拥有全部范围，普通用户可点击「刷新权限」同步角色与授权。
+
+
 [V1 实施计划](docs/v1-implementation-plan.md)记录数据库字段、API 和待决权限。开发环境的图片文件目录由 `QUESTION_BANK_IMAGES_DIRECTORY` 指定，使用项目外的专用持久目录。前端通过现有登录会话上传和读取图片，JSON 只保存资源 ID。未引用资源在 24 小时宽限期后可通过管理员清理接口回收。已被历史版本或逻辑删除题目引用的文件继续保留。当前采用手动触发清理，可查询候选和重试 `DELETE_PENDING`。
 
-ADMIN 和 UPLOADER 从「我的题目」创建草稿。首次成功保存后，后续编辑停顿会触发自动保存。新建题目以前先通过分类管理配置正式学段下的科目、板块、知识点和题型。存储模式沿用 V1 文档白名单，支持文本、公式、图片及普通和合并表格。版本提交后可复制为新草稿。历史界面保留版本状态和终审记录。管理员可从审核工作台审核自己或其他用户的待审版本。普通审核员授权范围待确认。
+「我的题目」在当前页显示每道题的最新版本。管理员查看全部，上传人员仅查看本人上传的题目。列表支持按状态及关键词筛选，查看、编辑和新建在弹窗内完成。GET /api/questions 省略 page 时返回全部可见摘要，传入 page 时每页返回至多 30 条。ADMIN 和 UPLOADER 可以创建草稿。新建和编辑题目时，点击「保存草稿」才会保存当前修改。未保存时关闭弹窗会提示确认，提交审核前须先保存。新建题目以前先通过分类管理配置正式学段下的科目、板块、知识点和题型。存储模式沿用 V1 文档白名单，支持文本、公式、图片及普通和合并表格。版本提交后可复制为新草稿。历史界面保留版本状态和终审记录。管理员可从审核工作台审核自己或其他用户的待审版本。普通审核员还需具备对应学段科目的授权。
 
 「公共题库」提供当前已发布版、筛选和全文搜索。中文多字走 MySQL ngram 单表索引，单字用题干文本包含匹配补足默认分词配置的召回。单字路径需要在大数据量下评估性能。审核状态筛选在「我的题目」应用于每题最新版本。管理员统计读取现有题目、版本及审核表，近期操作覆盖这些表中有可追溯时间的业务事件。
 
-普通审核员的部署范围通过 `QUESTION_BANK_REVIEW_REVIEWER_SCOPE` 配置，默认 `UNCONFIGURED`。全库审核可选 `BANK_EXCEPT_OWN` 或 `BANK_INCLUDING_OWN`。验收仅在隔离库使用了前者，正式授权范围仍待确认。
+升级 V2 库时执行 `database/migrations/V3__review_submitter.sql`。待审核列表默认按提交时间倒序显示所有可审核版本，传入 page 仍可分页。旧版本的提交人显示为未记录。
+
+普通审核员的部署范围通过 `QUESTION_BANK_REVIEW_REVIEWER_SCOPE` 配置，本地 dev 默认 `BANK_EXCEPT_OWN`，生产默认 `UNCONFIGURED`。全库审核可选 `BANK_EXCEPT_OWN` 或 `BANK_INCLUDING_OWN`。

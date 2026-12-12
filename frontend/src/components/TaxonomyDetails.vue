@@ -8,7 +8,7 @@ const props = defineProps<{
     canWrite: boolean
     busy: boolean
 }>()
-defineEmits<{ create: []; edit: []; status: [] }>()
+defineEmits<{ create: []; edit: []; status: []; remove: [] }>()
 const actions = computed(() => taxonomyActions(props.canWrite, props.node))
 </script>
 
@@ -37,7 +37,7 @@ const actions = computed(() => taxonomyActions(props.canWrite, props.node))
                 node.children.length
             }}</el-descriptions-item>
         </el-descriptions>
-        <div v-if="actions.create || actions.edit" class="actions">
+        <div v-if="actions.create || canWrite" class="actions">
             <el-button
                 v-if="actions.create"
                 type="primary"
@@ -61,6 +61,25 @@ const actions = computed(() => taxonomyActions(props.canWrite, props.node))
             >
                 {{ node.active ? '停用' : '启用' }}
             </el-button>
+            <el-popconfirm
+                v-if="
+                    canWrite &&
+                    (node.level === 'stage' ||
+                        node.level === 'subject' ||
+                        node.level === 'section')
+                "
+                :key="node.key"
+                :title="`确认删除${levelNames[node.level]}“${node.name}”吗？`"
+                confirm-button-text="删除"
+                cancel-button-text="取消"
+                @confirm="$emit('remove')"
+            >
+                <template #reference
+                    ><el-button type="danger" plain :disabled="busy"
+                        >删除{{ levelNames[node.level] }}</el-button
+                    ></template
+                >
+            </el-popconfirm>
         </div>
     </div>
 </template>

@@ -35,3 +35,19 @@ export function replaceUserRoles(
 export function listRoles(): Promise<Role[]> {
     return apiData(http.get('/roles'))
 }
+
+export interface SubjectScopes {
+    upload: number[]
+    review: number[]
+}
+
+export function getSubjectScopes(id: number): Promise<SubjectScopes> {
+    return apiData(http.get(`/users/${id}/subject-scopes`))
+}
+
+export function replaceSubjectScopes(
+    id: number,
+    scopes: SubjectScopes,
+): Promise<SubjectScopes> {
+    return apiData(http.put(`/users/${id}/subject-scopes`, scopes))
+}

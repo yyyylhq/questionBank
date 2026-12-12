@@ -15,6 +15,7 @@ import {
     updateUserStatus,
 } from '../api/users'
 import { passwordRequirements, validateNewPassword } from '../password'
+import SubjectScopeDialog from '../components/SubjectScopeDialog.vue'
 import { useAuthStore } from '../stores/auth'
 
 type DialogMode = 'create' | 'detail' | 'edit' | 'roles'
@@ -28,6 +29,11 @@ const titles: Record<DialogMode, string> = {
 const auth = useAuthStore()
 const router = useRouter()
 const rows = ref<User[]>([])
+const scopeUser = ref<User>()
+function scopesSaved() {
+    notice.value = '已更新 ' + scopeUser.value?.username + ' 的授权范围。'
+    scopeUser.value = undefined
+}
 const page = ref(1)
 const size = ref(20)
 const total = ref(0)
@@ -189,7 +195,7 @@ async function save() {
             return
         if (mode.value === 'create') {
             await createUser({ ...model })
-            notice.value = '用户已创建。'
+            notice.value = '用户已创建。请通过「授权范围」分配上传和审核科目。'
         } else if (mode.value === 'edit' && targetId !== undefined) {
             await updateUser(targetId, {
                 username: model.username,
@@ -288,25 +294,35 @@ function displayTime(value: string) {
                         >
                     </template>
                 </el-table-column>
-                <el-table-column label="操作" min-width="265">
+                <el-table-column label="操作" min-width="364">
                     <template #default="{ row }">
                         <el-button
-                            link
+                            plain
+                            size="small"
                             type="primary"
                             @click="openRowDialog('detail', row.id)"
                             >详情</el-button
                         >
                         <el-button
-                            link
+                            plain
+                            size="small"
                             type="primary"
                             @click="openRowDialog('edit', row.id)"
                             >编辑</el-button
                         >
                         <el-button
-                            link
+                            plain
+                            size="small"
                             type="primary"
                             @click="openRowDialog('roles', row.id)"
                             >角色</el-button
+                        >
+                        <el-button
+                            plain
+                            size="small"
+                            type="primary"
+                            @click="scopeUser = row as User"
+                            >授权范围</el-button
                         >
                         <el-popconfirm
                             :title="
@@ -320,7 +336,8 @@ function displayTime(value: string) {
                         >
                             <template #reference>
                                 <el-button
-                                    link
+                                    plain
+                                    size="small"
                                     :type="row.active ? 'danger' : 'success'"
                                     :loading="statusUserId === row.id"
                                     :disabled="
@@ -461,7 +478,7 @@ function displayTime(value: string) {
                     <small v-if="mode === 'roles'"
                         >保存将替换
                         {{ selected?.username }}
-                        的全部角色。清空选择将撤销所有角色。</small
+                        的全部角色。移除角色会清除该角色的授权范围。</small
                     >
                 </el-form-item>
                 <el-button type="primary" native-type="submit" :loading="saving"
@@ -474,6 +491,12 @@ function displayTime(value: string) {
                 >重试</el-button
             >
         </el-dialog>
+        <SubjectScopeDialog
+            v-if="scopeUser"
+            :user="scopeUser"
+            @close="scopeUser = undefined"
+            @saved="scopesSaved"
+        />
     </main>
 </template>
 

@@ -3,6 +3,7 @@ package com.questionbank.question;
 import java.util.List;
 
 import com.questionbank.common.ApiResponse;
+import com.questionbank.user.service.SubjectScopeService;
 import org.springframework.context.annotation.Profile;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
@@ -19,7 +20,10 @@ class ReviewController {
     private final ReviewAccess access;
     private final Drafts drafts;
 
-    ReviewController(Reviews reviews, ReviewAccess access, Drafts drafts) {
+    private final SubjectScopeService scopes;
+
+    ReviewController(Reviews reviews, ReviewAccess access, Drafts drafts, SubjectScopeService scopes) {
+        this.scopes = scopes;
         this.reviews = reviews;
         this.access = access;
         this.drafts = drafts;
@@ -27,16 +31,17 @@ class ReviewController {
 
     @GetMapping("/reviews/access")
     ApiResponse<Boolean> access(JwtAuthenticationToken actor) {
-        return ApiResponse.success(access.enabled(actor));
+        return ApiResponse.success(access.enabled(actor) && (ImageController.hasRole(actor, "ADMIN")
+                || scopes.canReview(Long.parseLong(actor.getName()))));
     }
 
     @GetMapping("/reviews/pending")
-    ApiResponse<List<Reviews.QueueItem>> pending(@RequestParam(defaultValue = "1") int page, JwtAuthenticationToken actor) {
+    ApiResponse<List<Reviews.QueueItem>> pending(@RequestParam(required = false) Integer page, JwtAuthenticationToken actor) {
         return ApiResponse.success(reviews.pending(page, access.reviewer(actor)));
     }
 
     @GetMapping("/reviews/pending/{question}/{version}")
-    ApiResponse<Drafts.Draft> detail(@PathVariable long question, @PathVariable long version, JwtAuthenticationToken actor) {
+    ApiResponse<Drafts.ReviewDetail> detail(@PathVariable long question, @PathVariable long version, JwtAuthenticationToken actor) {
         return ApiResponse.success(drafts.reviewDetail(question, version, access.reviewer(actor)));
     }
 

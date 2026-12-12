@@ -236,7 +236,7 @@ public class IamUserService {
         userRoles.insert(link);
     }
 
-    private void audit(Long actor, long target, String operation, String detail) {
+    static void audit(Long actor, long target, String operation, String detail) {
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCommit() {

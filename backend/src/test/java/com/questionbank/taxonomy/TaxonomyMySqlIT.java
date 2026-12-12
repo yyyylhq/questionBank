@@ -17,6 +17,7 @@ import com.questionbank.taxonomy.mapper.TaxonomyLevel;
 import com.questionbank.taxonomy.service.TaxonomyService;
 import com.questionbank.user.dto.IamDtos;
 import com.questionbank.user.service.IamUserService;
+import com.questionbank.user.service.SubjectScopeService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -52,36 +53,37 @@ class TaxonomyMySqlIT {
 
     @Autowired TaxonomyService taxonomy;
     @Autowired IamUserService users;
+    @Autowired SubjectScopeService scopes;
     @Autowired JdbcTemplate jdbc;
     @Autowired MockMvc mvc;
     @MockitoBean JwtDecoder jwtDecoder;
 
     @Test
-    void readsStagesAndSubjectsWithCaseSensitiveApprovedCodes() {
-        assertThat(taxonomy.stages(true)).extracting(Node::code).containsExactlyInAnyOrder("JUNIOR", "SENIOR");
-        var senior = taxonomy.createSubject(stage("SENIOR"), details("语文"));
-        var junior = taxonomy.createSubject(stage("JUNIOR"), details("语文"));
-        assertThat(senior.code()).isEqualTo("A");
-        assertThat(junior.code()).isEqualTo("a");
-        assertThat(taxonomy.children(TaxonomyLevel.SUBJECT, stage("SENIOR"), true))
+    void readsStagesAndSubjectsWithCaseSensitiveManualCodes() {
+        assertThat(taxonomy.stages(true, null)).extracting(Node::code).contains("JUNIOR", "SENIOR");
+        var senior = taxonomy.createSubject(stage("SENIOR"), details("测试语文"), "TestA");
+        var junior = taxonomy.createSubject(stage("JUNIOR"), details("测试语文"), "testa");
+        assertThat(senior.code()).isEqualTo("TestA");
+        assertThat(junior.code()).isEqualTo("testa");
+        assertThat(taxonomy.children(TaxonomyLevel.SUBJECT, stage("SENIOR"), true, null))
                 .extracting(Node::id).contains(senior.id()).doesNotContain(junior.id());
-        assertThatThrownBy(() -> taxonomy.createSubject(stage("SENIOR"), details("语文")))
+        assertThatThrownBy(() -> taxonomy.createSubject(stage("SENIOR"), details("测试语文"), "TestA"))
                 .isInstanceOf(ResponseStatusException.class).hasMessageContaining("409");
-        assertThatThrownBy(() -> taxonomy.createSubject(stage("SENIOR"), details("未核定科目")))
+        assertThatThrownBy(() -> taxonomy.createSubject(stage("SENIOR"), details("数学"), "TestA-1"))
                 .isInstanceOf(ResponseStatusException.class).hasMessageContaining("400");
     }
 
     @Test
     void createsAndReadsAllLevelsWithFullCodesAndPaginatesSections() {
         long stage = stage("SENIOR");
-        var subject = taxonomy.createSubject(stage, details("语文"));
-        var section = taxonomy.createChild(TaxonomyLevel.SECTION, subject.id(), details("阅读"));
-        var second = taxonomy.createChild(TaxonomyLevel.SECTION, subject.id(), new Details("写作", 9L));
-        var point = taxonomy.createChild(TaxonomyLevel.POINT, section.id(), details("文章"));
-        var category = taxonomy.createChild(TaxonomyLevel.CATEGORY, point.id(), details("细节"));
+        var subject = taxonomy.createSubject(stage, details("测试语文"), "TestA");
+        var section = taxonomy.createChild(TaxonomyLevel.SECTION, subject.id(), details("阅读"), null);
+        var second = taxonomy.createChild(TaxonomyLevel.SECTION, subject.id(), new Details("写作", 9L), null);
+        var point = taxonomy.createChild(TaxonomyLevel.POINT, section.id(), details("文章"), null);
+        var category = taxonomy.createChild(TaxonomyLevel.CATEGORY, point.id(), details("细节"), null);
         assertThat(List.of(subject.code(), section.code(), point.code(), category.code()))
-                .containsExactly("A", "A-0", "A-0-0", "A-0-0-0");
-        var roots = taxonomy.tree(stage, subject.id(), true);
+                .containsExactly("TestA", "TestA-0", "TestA-0-0", "TestA-0-0-0");
+        var roots = taxonomy.tree(stage, subject.id(), true, null);
         assertThat(roots).hasSize(1);
         var root = roots.getFirst();
         var child = root.children().getFirst();
@@ -92,31 +94,113 @@ class TaxonomyMySqlIT {
                 .containsExactly(stage, subject.id(), section.id(), point.id(), category.id());
         assertThat(List.of(child.parentId(), branch.parentId(), leafParent.parentId(), leaf.parentId()))
                 .containsExactly(stage, subject.id(), section.id(), point.id());
-        var page = taxonomy.sections(subject.id(), true, 2, 1);
+        var page = taxonomy.sections(subject.id(), true, 2, 1, null);
         assertThat(page.total()).isEqualTo(2);
         assertThat(page.records()).extracting(Node::id).containsExactly(second.id());
-        assertThat(taxonomy.tree(stage("JUNIOR"), subject.id(), true)).isEmpty();
+        assertThat(taxonomy.tree(stage("JUNIOR"), subject.id(), true, null)).isEmpty();
     }
 
     @Test
-    void enforcesWritePermissionsAndRejectsMovesOrPhysicalDelete() throws Exception {
+    void protectsStagesAndSubjectsAndAllowsOnlyEmptyDeletion() throws Exception {
         var admin = bearer("ADMIN");
-        var uploader = bearer("UPLOADER");
-        var reviewer = bearer("REVIEWER");
+        var stagePath = "/api/taxonomy/stages";
+        var stage = taxonomy.createStage(details("测试学段"));
+        var path = stagePath + "/" + stage.id();
+        var subject = taxonomy.createSubject(stage.id(), details("数学"), "GZMath1");
+        var subjectPath = "/api/taxonomy/subjects/" + subject.id();
+        for (var role : List.of("UPLOADER", "REVIEWER")) {
+            var token = bearer(role);
+            mvc.perform(post(stagePath).header("Authorization", token).contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"name\":\"其他学段\"}")).andExpect(status().isForbidden());
+            mvc.perform(delete(path).header("Authorization", token)).andExpect(status().isForbidden());
+            mvc.perform(delete(subjectPath).header("Authorization", token)).andExpect(status().isForbidden());
+        }
+        mvc.perform(delete(subjectPath).header("Authorization", admin)).andExpect(status().isOk());
+        mvc.perform(delete(path).header("Authorization", admin)).andExpect(status().isOk());
+    }
+
+    @Test
+    void createsHighSchoolSubjectWithManualCode() throws Exception {
+        var admin = bearer("ADMIN");
+        var path = "/api/taxonomy/stages/" + stage("SENIOR") + "/subjects";
+        mvc.perform(post(path).header("Authorization", admin).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"测试数学\",\"code\":\"TestMath\"}"))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.data.code").value("TestMath"));
+        mvc.perform(post(path).header("Authorization", admin).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"测试英语\",\"code\":\"TestMath\"}"))
+                .andExpect(status().isConflict());
+    }
+
+    @Test
+    void rejectsReferencedStageDeletion() throws Exception {
+        mvc.perform(delete("/api/taxonomy/stages/" + stage("SENIOR")).header("Authorization", bearer("ADMIN")))
+                .andExpect(status().isConflict());
+    }
+
+    @Test
+    void restrictsTreeListsPaginationAndAllCreationPaths() throws Exception {
+        long stage = stage("JUNIOR");
+        var visible = taxonomy.createSubject(stage, details("授权学科"), "TestAllowed");
+        var hidden = taxonomy.createSubject(stage, details("未授权学科"), "TestOther");
+        var section = taxonomy.createChild(TaxonomyLevel.SECTION, visible.id(), details("板块"), null);
+        var hiddenSection = taxonomy.createChild(TaxonomyLevel.SECTION, hidden.id(), details("板块"), null);
+        var hiddenPoint = taxonomy.createChild(TaxonomyLevel.POINT, hiddenSection.id(), details("知识点"), null);
+        taxonomy.createChild(TaxonomyLevel.CATEGORY, hiddenPoint.id(), details("题型"), null);
+        String base = "/api/taxonomy/";
+        var empty = bearer("UPLOADER");
+        for (String route : List.of("stages", "tree", "stages/" + stage + "/subjects")) {
+            mvc.perform(get(base + route).header("Authorization", empty)).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data").isEmpty());
+        }
+        for (String auth : List.of(bearer("UPLOADER", visible.id()), bearer("REVIEWER", visible.id()))) {
+            mvc.perform(get(base + "tree").header("Authorization", auth))
+                    .andExpect(jsonPath("$.data.length()").value(1))
+                    .andExpect(jsonPath("$.data[0].children.length()").value(1))
+                    .andExpect(jsonPath("$.data[0].children[0].id").value((int) visible.id()));
+            mvc.perform(get(base + "tree").param("subjectId", Long.toString(hidden.id())).header("Authorization", auth))
+                    .andExpect(jsonPath("$.data").isEmpty());
+            mvc.perform(get(base + "stages").header("Authorization", auth))
+                    .andExpect(jsonPath("$.data.length()").value(1)).andExpect(jsonPath("$.data[0].id").value((int) stage));
+            mvc.perform(get(base + "stages/" + stage + "/subjects").header("Authorization", auth))
+                    .andExpect(jsonPath("$.data.length()").value(1));
+            mvc.perform(get(base + "sections").header("Authorization", auth))
+                    .andExpect(jsonPath("$.data.total").value(1))
+                    .andExpect(jsonPath("$.data.records[0].id").value((int) section.id()));
+            for (String route : List.of("subjects/" + hidden.id() + "/sections",
+                    "sections/" + hiddenSection.id() + "/points", "points/" + hiddenPoint.id() + "/categories")) {
+                mvc.perform(get(base + route).header("Authorization", auth)).andExpect(status().isOk())
+                        .andExpect(jsonPath("$.data").isEmpty());
+                mvc.perform(post(base + route).header("Authorization", auth).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"越权创建\"}")).andExpect(status().isForbidden());
+            }
+            mvc.perform(post(base + "sections/" + section.id() + "/points").header("Authorization", auth)
+                    .contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"范围内创建\"}"))
+                    .andExpect(status().isCreated());
+        }
+    }
+
+    @Test
+    void enforcesWritePermissionsAndRejectsMoves() throws Exception {
+        var admin = bearer("ADMIN");
         long stage = stage("SENIOR");
-        var subject = taxonomy.createSubject(stage, details("语文"));
+        var subject = taxonomy.createSubject(stage, details("测试语文"), "TestA");
+        var uploader = bearer("UPLOADER", subject.id());
+        var reviewer = bearer("REVIEWER", subject.id());
         var path = "/api/taxonomy/subjects/" + subject.id() + "/sections";
         for (var ordinary : List.of(uploader, reviewer)) {
-            mvc.perform(post(path).header("Authorization", ordinary).contentType(MediaType.APPLICATION_JSON)
-                            .content("{\"name\":\"不能创建\"}"))
+            mvc.perform(post("/api/taxonomy/stages/" + stage + "/subjects").header("Authorization", ordinary).contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"name\":\"不能创建\",\"code\":\"MATH\"}"))
                     .andExpect(status().isForbidden());
+            mvc.perform(post(path).header("Authorization", ordinary).contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"name\":\"普通用户创建\"}"))
+                    .andExpect(status().isCreated());
             mvc.perform(get(path).header("Authorization", ordinary)).andExpect(status().isOk());
         }
         mvc.perform(post(path).header("Authorization", admin).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"name\":\"管理员创建\"}"))
                 .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.data.code").value("A-0"));
-        var section = taxonomy.children(TaxonomyLevel.SECTION, subject.id(), true).getFirst();
+                .andExpect(jsonPath("$.data.code").value("TestA-2"));
+        var section = taxonomy.children(TaxonomyLevel.SECTION, subject.id(), true, null).getFirst();
         var writePath = "/api/taxonomy/sections/" + section.id();
         mvc.perform(put(writePath).header("Authorization", admin).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"name\":\"改父级\",\"subjectId\":999,\"code\":\"X-1\"}"))
@@ -125,22 +209,35 @@ class TaxonomyMySqlIT {
                         .content("{\"name\":\"正当改名\",\"sortOrder\":4}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.parentId").value(subject.id()))
                 .andExpect(jsonPath("$.data.code").value(section.code()));
-        mvc.perform(delete(writePath).header("Authorization", admin))
-                .andExpect(status().isMethodNotAllowed());
-        assertThat(taxonomy.children(TaxonomyLevel.SECTION, subject.id(), true))
-                .extracting(Node::name).containsExactly("正当改名");
+        for (var ordinary : List.of(uploader, reviewer)) {
+            mvc.perform(delete(writePath).header("Authorization", ordinary)).andExpect(status().isForbidden());
+        }
+        mvc.perform(delete(writePath).header("Authorization", admin)).andExpect(status().isOk());
+        assertThat(taxonomy.children(TaxonomyLevel.SECTION, subject.id(), true, null))
+                .extracting(Node::name).containsExactlyInAnyOrder("普通用户创建", "管理员创建");
+    }
+
+    @Test
+    void rejectsSectionDeletionWithInactivePoint() throws Exception {
+        var subject = taxonomy.createSubject(stage("SENIOR"), details("测试科目"), "TestSection");
+        var section = taxonomy.createChild(TaxonomyLevel.SECTION, subject.id(), details("测试板块"), null);
+        var point = taxonomy.createChild(TaxonomyLevel.POINT, section.id(), details("测试知识点"), null);
+        taxonomy.setStatus(TaxonomyLevel.POINT, point.id(), false);
+        mvc.perform(delete("/api/taxonomy/sections/" + section.id()).header("Authorization", bearer("ADMIN")))
+                .andExpect(status().isConflict());
+        assertThat(taxonomy.children(TaxonomyLevel.SECTION, subject.id(), true, null)).contains(section);
     }
 
     @Test
     void disablesBottomUpAndPreservesPrimaryAndSecondaryQuestionReferences() throws Exception {
         var admin = bearer("ADMIN");
-        var uploader = bearer("UPLOADER");
         long stage = stage("SENIOR");
-        var subject = taxonomy.createSubject(stage, details("语文"));
-        var section = taxonomy.createChild(TaxonomyLevel.SECTION, subject.id(), details("阅读"));
-        var point = taxonomy.createChild(TaxonomyLevel.POINT, section.id(), details("理解"));
-        var primary = taxonomy.createChild(TaxonomyLevel.CATEGORY, point.id(), details("主旨"));
-        var secondary = taxonomy.createChild(TaxonomyLevel.CATEGORY, point.id(), details("细节"));
+        var subject = taxonomy.createSubject(stage, details("测试语文"), "TestA");
+        var section = taxonomy.createChild(TaxonomyLevel.SECTION, subject.id(), details("阅读"), null);
+        var point = taxonomy.createChild(TaxonomyLevel.POINT, section.id(), details("理解"), null);
+        var uploader = bearer("UPLOADER", subject.id());
+        var primary = taxonomy.createChild(TaxonomyLevel.CATEGORY, point.id(), details("主旨"), null);
+        var secondary = taxonomy.createChild(TaxonomyLevel.CATEGORY, point.id(), details("细节"), null);
         var sectionStatus = "/api/taxonomy/sections/" + section.id() + "/status";
         var pointStatus = "/api/taxonomy/points/" + point.id() + "/status";
         for (String path : List.of(sectionStatus, pointStatus)) {
@@ -189,8 +286,8 @@ class TaxonomyMySqlIT {
         mvc.perform(patch(sectionStatus).header("Authorization", admin).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"active\":true}"))
                 .andExpect(status().isOk());
-        var next = taxonomy.createChild(TaxonomyLevel.POINT, section.id(), details("总结"));
-        assertThat(next.code()).isEqualTo("A-0-1");
+        var next = taxonomy.createChild(TaxonomyLevel.POINT, section.id(), details("总结"), null);
+        assertThat(next.code()).isEqualTo("TestA-0-1");
     }
 
     @Test
@@ -221,7 +318,7 @@ class TaxonomyMySqlIT {
             List<Future<Node>> jobs = IntStream.range(0, writers).mapToObj(index -> pool.submit(() -> {
                 ready.countDown();
                 if (!start.await(10, TimeUnit.SECONDS)) throw new IllegalStateException("Writer start timeout");
-                return taxonomy.createChild(TaxonomyLevel.SECTION, subjectId, details("并发板块 " + index));
+                return taxonomy.createChild(TaxonomyLevel.SECTION, subjectId, details("并发板块 " + index), null);
             })).toList();
             assertThat(ready.await(10, TimeUnit.SECONDS)).isTrue();
             start.countDown();
@@ -238,12 +335,17 @@ class TaxonomyMySqlIT {
         }
     }
 
-    private String bearer(String role) {
+    private String bearer(String role, Long... subjects) {
         var roleId = jdbc.queryForObject("SELECT id FROM iam_role WHERE code = ?", Long.class, role);
         var username = "taxonomy-it-" + UUID.randomUUID();
         long userId = users.create(1, new IamDtos.CreateUser(username, "分类测试账号", "Taxonomy-fixture-42",
                 List.of(roleId))).id();
-        var token = "taxonomy-token-" + role;
+        if (subjects.length > 0) {
+            scopes.replace(userId, userId, new IamDtos.SubjectScopes(
+                    role.equals("UPLOADER") ? List.of(subjects) : List.of(),
+                    role.equals("REVIEWER") ? List.of(subjects) : List.of()));
+        }
+        var token = "taxonomy-token-" + role + "-" + userId;
         var now = Instant.now();
         when(jwtDecoder.decode(token)).thenReturn(Jwt.withTokenValue(token).header("alg", "RS256")
                 .subject(Long.toString(userId)).issuedAt(now).expiresAt(now.plusSeconds(60)).build());

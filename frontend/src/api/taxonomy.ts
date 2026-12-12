@@ -62,16 +62,30 @@ export function getClassificationTree(
     return apiData(http.get('/taxonomy/tree', { params: filters }))
 }
 
+export function createStage(
+    details: ClassificationDetails,
+): Promise<Classification> {
+    return apiData(http.post('/taxonomy/stages', details))
+}
+
+export function deleteClassification(
+    level: 'stage' | 'subject' | 'section',
+    id: number,
+): Promise<null> {
+    return apiData(http.delete(`/taxonomy/${childPaths[level]}/${id}`))
+}
+
 export function createChild(
     level: ParentLevel,
     parentId: number,
-    details: ClassificationDetails,
+    details: ClassificationDetails & { code?: string },
 ): Promise<Classification> {
     return apiData(
         http.post(
             `/taxonomy/${childPaths[level]}/${parentId}/${childCollections[level]}`,
             {
                 name: details.name,
+                ...(level === 'stage' ? { code: details.code } : {}),
                 sortOrder: details.sortOrder,
             },
         ),

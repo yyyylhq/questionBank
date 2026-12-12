@@ -15,6 +15,14 @@ public final class TaxonomyDtos {
     private TaxonomyDtos() {
     }
 
+    public static final String SUBJECT_CODE = "[A-Za-z0-9]{1,16}";
+
+    public record SubjectDetails(
+            @NotBlank @Size(max = 100) String name,
+            @PositiveOrZero @Max(4_294_967_295L) Long sortOrder,
+            @NotBlank @jakarta.validation.constraints.Pattern(regexp = SUBJECT_CODE) String code
+    ) {}
+
     public record Details(
             @NotBlank @Size(max = 100) String name,
             @PositiveOrZero @Max(4_294_967_295L) Long sortOrder

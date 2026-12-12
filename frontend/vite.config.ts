@@ -15,6 +15,7 @@ export default defineConfig({
                 'button',
                 'card',
                 'checkbox',
+                'checkbox-group',
                 'descriptions',
                 'descriptions-item',
                 'dialog',

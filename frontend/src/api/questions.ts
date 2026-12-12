@@ -39,18 +39,23 @@ export interface Draft {
 }
 
 export interface Summary {
+    subjectId: string
+    subject: string
+    grade: string
+    type: string
+    uploader: string
     questionId: string
     versionId: string
     text: string
     status: string
 }
 
-export function listDrafts(page: number, status?: string): Promise<Summary[]> {
-    return apiData(
-        http.get('/questions', {
-            params: { page, status: status || undefined },
-        }),
-    )
+export function listDrafts(): Promise<Summary[]> {
+    return apiData(http.get('/questions'))
+}
+
+export function uploadSubjects(): Promise<number[]> {
+    return apiData(http.get('/questions/upload-subjects'))
 }
 
 export function loadLookups(): Promise<Lookups> {
@@ -145,11 +150,12 @@ export interface QueueItem {
     versionId: string
     text: string
     uploader: string
+    submitter: string | null
     submittedAt: string
 }
 
-export function pendingReviews(page: number): Promise<QueueItem[]> {
-    return apiData(http.get('/reviews/pending', { params: { page } }))
+export function pendingReviews(): Promise<QueueItem[]> {
+    return apiData(http.get('/reviews/pending'))
 }
 
 export function reviews(question: string): Promise<ReviewEntry[]> {
@@ -176,10 +182,35 @@ export function reviewAccess(): Promise<boolean> {
     return apiData(http.get('/reviews/access'))
 }
 
+export interface ReviewDetail extends Draft {
+    metadata: {
+        stage: string
+        subject: string
+        grade: string
+        questionType: string
+        school: string | null
+        owner: string
+        author: string
+        submitter: string | null
+        createdAt: string
+        versionCreatedAt: string
+        updatedAt: string
+        submittedAt: string
+    }
+    categories: {
+        id: string
+        code: string
+        section: string
+        point: string
+        category: string
+    }[]
+    history: (Omit<ReviewEntry, 'versionId'> & { versionNo: number })[]
+}
+
 export function reviewDetail(
     question: string,
     version: string,
-): Promise<Draft> {
+): Promise<ReviewDetail> {
     return apiData(http.get(`/reviews/pending/${question}/${version}`))
 }
 

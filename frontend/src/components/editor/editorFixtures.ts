@@ -1,4 +1,4 @@
-import { prototypeDocument } from '../../components/editor/documents'
+import { prototypeDocument } from './documents'
 import type { JSONContent } from '@tiptap/core'
 
 const paragraph = (text: string): JSONContent => ({

@@ -40,12 +40,37 @@
         </choose>
     </select>
 
+    <sql id="authorizedSubjects">
+        SELECT s.id FROM iam_user_subject_scope g
+        JOIN iam_user_role ur ON ur.id = g.user_role_id
+        JOIN iam_role r ON r.id = ur.role_id
+        JOIN subject s ON s.id = g.subject_id
+        JOIN education_stage e ON e.id = s.stage_id
+        WHERE ur.user_id = #{viewer} AND r.code IN ('UPLOADER', 'REVIEWER')
+            AND s.is_active = 1 AND e.is_active = 1
+    </sql>
+
+    <select id="grantedSubject" resultType="long">
+        <include refid="authorizedSubjects"/> AND s.id = #{subjectId} LIMIT 1
+        <if test="lock">FOR SHARE</if>
+    </select>
+
     <select id="list" resultMap="nodeRow">
         SELECT <include refid="columns"/>
         FROM ${level.table}
         <where>
             <if test="parentId != null">${level.parentColumn} = #{parentId}</if>
             <if test="active != null">AND is_active = #{active}</if>
+            <if test="viewer != null">
+                <choose>
+                    <when test="level.name() == 'STAGE'">
+                        AND EXISTS (<include refid="authorizedSubjects"/> AND s.stage_id = education_stage.id)
+                    </when>
+                    <when test="level.name() == 'SUBJECT'">
+                        AND id IN (<include refid="authorizedSubjects"/>)
+                    </when>
+                </choose>
+            </if>
         </where>
         ORDER BY sort_order, id
     </select>
@@ -59,6 +84,7 @@
         <where>
             <if test="subjectId != null">section.subject_id = #{subjectId}</if>
             <if test="active != null">AND section.is_active = #{active}</if>
+            <if test="viewer != null">AND section.subject_id IN (<include refid="authorizedSubjects"/>)</if>
             <if test="enabledPathOnly">
                 AND section.is_active = 1 AND subject.is_active = 1 AND stage.is_active = 1
             </if>
@@ -112,6 +138,18 @@
                     <otherwise>subject.id = #{subjectId}</otherwise>
                 </choose>
             </if>
+            <if test="viewer != null">
+                <choose>
+                    <when test="level.name() == 'STAGE'">
+                        AND EXISTS (<include refid="authorizedSubjects"/> AND s.stage_id = node.id
+                            <if test="subjectId != null">AND s.id = #{subjectId}</if>)
+                    </when>
+                    <when test="level.name() == 'SUBJECT'">
+                        AND node.id IN (<include refid="authorizedSubjects"/>)
+                    </when>
+                    <otherwise>AND subject.id IN (<include refid="authorizedSubjects"/>)</otherwise>
+                </choose>
+            </if>
             <if test="enabledOnly">AND node.is_active = 1</if>
         </where>
         ORDER BY node.sort_order, node.id
@@ -123,13 +161,13 @@
         LIMIT 1 FOR SHARE
     </select>
 
-    <select id="existsSubjectCode" resultType="boolean">
-        SELECT EXISTS (SELECT 1 FROM subject WHERE code = #{code})
-    </select>
+    <delete id="deleteEmpty">
+        DELETE FROM ${level.table} WHERE id = #{id}
+    </delete>
 
     <insert id="insert" useGeneratedKeys="true" keyProperty="node.id" keyColumn="id">
-        INSERT INTO ${level.table} (${level.parentColumn}, code, name, sort_order)
-        VALUES (#{node.parentId}, #{node.code}, #{node.name}, #{node.sortOrder})
+        INSERT INTO ${level.table} (<if test="level.parentColumn != null">${level.parentColumn},</if> code, name, sort_order)
+        VALUES (<if test="level.parentColumn != null">#{node.parentId},</if> #{node.code}, #{node.name}, #{node.sortOrder})
     </insert>
 
     <update id="advance">

@@ -16,7 +16,7 @@
 
 ## 执行顺序与初始化
 
-按版本顺序执行迁移。目前只有 [V1__init_schema.sql](migrations/V1__init_schema.sql)。该文件先创建基础表与依赖表，全部表就绪后添加 `question` 指向 `question_version` 的两个复合外键，最后在一个事务内初始化基础数据。
+按版本顺序执行迁移。已有 V1 库先执行一次 [V2__custom_taxonomy.sql](migrations/V2__custom_taxonomy.sql)，支持自定义学段和手填科目编码。新库先执行 [V1__init_schema.sql](migrations/V1__init_schema.sql)，再执行 V2。所有 V2 库接着执行一次 [V3__review_submitter.sql](migrations/V3__review_submitter.sql)，记录实际提交人，历史数据保持为空。V3 库接着执行 [V4__user_subject_scope.sql](migrations/V4__user_subject_scope.sql)。迁移不预设授权，由管理员在用户管理中配置。V1 脚本先创建基础表与依赖表，全部表就绪后添加 `question` 指向 `question_version` 的两个复合外键，最后在一个事务内初始化基础数据。
 
 脚本仅适用于首次初始化。它要求显式选中空数据库，执行时禁止使用客户端的 `--force`。MySQL DDL 会隐式提交。如中途失败，检查已应用到哪一条语句，验证时改用新的空测试库。该文件没有更新现有种子数据的路径，管理员后续修改的名称和排序由原数据保留。
 

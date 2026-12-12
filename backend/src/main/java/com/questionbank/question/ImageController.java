@@ -5,6 +5,9 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 import com.questionbank.common.ApiResponse;
+import com.questionbank.user.service.SubjectScopeService;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.context.annotation.Profile;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ContentDisposition;
@@ -25,7 +28,10 @@ class ImageController {
 
     private final ReviewAccess access;
 
-    ImageController(ImageResources images, ReviewAccess access) {
+    private final SubjectScopeService scopes;
+
+    ImageController(ImageResources images, ReviewAccess access, SubjectScopeService scopes) {
+        this.scopes = scopes;
         this.images = images;
         this.access = access;
     }
@@ -34,6 +40,9 @@ class ImageController {
     @PreAuthorize("hasAnyRole('ADMIN', 'UPLOADER')")
     ApiResponse<UploadedImage> upload(@RequestParam MultipartFile file, JwtAuthenticationToken actor)
             throws IOException {
+        if (!hasRole(actor, "ADMIN") && !scopes.canUpload(Long.parseLong(actor.getName()))) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "尚未分配上传范围");
+        }
         return ApiResponse.success(new UploadedImage(images.upload(
                 Long.parseLong(actor.getName()), file.getOriginalFilename(), file.getBytes())));
     }

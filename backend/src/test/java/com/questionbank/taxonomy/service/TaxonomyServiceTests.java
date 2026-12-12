@@ -26,10 +26,17 @@ class TaxonomyServiceTests {
     private final TaxonomyService service = new TaxonomyService(mapper);
 
     @Test
-    void usesOnlyApprovedCaseSensitiveSubjectCodes() {
-        assertThat(TaxonomyService.subjectCode("SENIOR", "语文")).isEqualTo("A");
-        assertThat(TaxonomyService.subjectCode("JUNIOR", "语文")).isEqualTo("a");
-        assertThatThrownBy(() -> TaxonomyService.subjectCode("JUNIOR", "数学"))
+    void acceptsManualCodesAndRejectsPathSeparators() {
+        var stage = new TaxonomyRow(1, null, "SENIOR", "高中", 0L, true, null);
+        when(mapper.find(TaxonomyLevel.STAGE, 1L)).thenReturn(stage);
+        when(mapper.lock(TaxonomyLevel.STAGE, 1L, true)).thenReturn(stage);
+        when(mapper.insert(eq(TaxonomyLevel.SUBJECT), any())).thenAnswer(invocation -> {
+            invocation.<NewTaxonomyRow>getArgument(1).setId(2L);
+            return 1;
+        });
+        var details = new Details("数学", null);
+        assertThat(service.createSubject(1L, details, "Math1").code()).isEqualTo("Math1");
+        assertThatThrownBy(() -> service.createSubject(1L, details, "A-1"))
                 .isInstanceOf(ResponseStatusException.class);
     }
 
@@ -47,7 +54,7 @@ class TaxonomyServiceTests {
             return 1;
         });
 
-        assertThat(service.createChild(TaxonomyLevel.SECTION, 22L, new Details("阅读", null)).code())
+        assertThat(service.createChild(TaxonomyLevel.SECTION, 22L, new Details("阅读", null), null).code())
                 .isEqualTo("a-10");
         var ordered = inOrder(mapper);
         ordered.verify(mapper).lock(TaxonomyLevel.STAGE, 1L, false);
@@ -68,7 +75,7 @@ class TaxonomyServiceTests {
         when(mapper.find(TaxonomyLevel.SECTION, 44L)).thenReturn(section);
         when(mapper.lock(TaxonomyLevel.SECTION, 44L, true)).thenReturn(section);
 
-        assertThatThrownBy(() -> service.createChild(TaxonomyLevel.POINT, 44L, new Details("阅读", null)))
+        assertThatThrownBy(() -> service.createChild(TaxonomyLevel.POINT, 44L, new Details("阅读", null), null))
                 .isInstanceOf(ResponseStatusException.class).hasMessageContaining("409");
         verify(mapper, never()).insert(any(), any());
         verify(mapper, never()).advance(any(), eq(44L), any());

@@ -52,7 +52,7 @@ Java 侧已有 `EducationStage`、`Grade` 和分类查询映射。题目和审�
 | `strike`、`bulletList`、`orderedList`、`listItem` | 暂禁 | 原型支持，V1 持久化白名单未纳入。生产入口应禁用或在校验时明确提示。 |
 | `heading`、任意 HTML/CSS、嵌套表格、外部图片地址 | 禁止持久化 | 标题节点在当前扩展中关闭。外部 HTML/CSS 只用于剪贴板解析，未知节点与属性拒绝保存。 |
 
-原型导出把每段内容包装为 `{format, document, images}`，演示页再汇总题干、答案和解析。服务端保存单段 `doc`。LaTeX 源码以字符串往返，KaTeX 使用受限渲染，渲染 HTML 留在视图层。生产校验还要覆盖未知版本、允许属性、跨度网格、资源可用性、文档长度与嵌套深度。服务端生成 `content_text` 时提取可见文字和换行边界，跳过公式源码并保留公式前后的文字边界。 [编辑器组件](../frontend/src/components/editor/QuestionEditor.vue) · [演示页](../frontend/src/views/editor/EditorPlaygroundView.vue) · [数据库验证记录](../database/README.md)
+编辑器内部使用 `{format, document, images}` 包装文档。服务端保存单段 `doc`。LaTeX 源码以字符串往返，KaTeX 使用受限渲染，渲染 HTML 留在视图层。生产校验还要覆盖未知版本、允许属性、跨度网格、资源可用性、文档长度与嵌套深度。服务端生成 `content_text` 时提取可见文字和换行边界，跳过公式源码并保留公式前后的文字边界。 [编辑器组件](../frontend/src/components/editor/QuestionEditor.vue) · [数据库验证记录](../database/README.md)
 
 剪贴板清理逻辑重建允许的表格和文本结构，保留可识别的合并跨度与白名单排版，清理外部样式、任意属性和不受支持的对象。嵌套表格降级为文本，无法恢复的网格降级为段落。README 记载了 macOS Excel 16.115.2 和 Word 16.115.3 的原生 HTML 样本送入 Chrome 粘贴事件后的结果。该证据覆盖记录中的样本，复杂合并、其他 Office 版本与操作系统仍需验证。 [剪贴板实现](../frontend/src/components/editor/clipboard.ts) · [Office 样本](../frontend/src/components/editor/officeFixtures.ts) · [既有验证记录](../README.md)
 

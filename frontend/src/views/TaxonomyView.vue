@@ -3,6 +3,8 @@ import type { FormInstance, FormRules } from 'element-plus'
 import { computed, onMounted, reactive, ref } from 'vue'
 import {
     createChild,
+    createStage,
+    deleteClassification,
     listStages,
     listSubjects,
     setClassificationStatus,
@@ -38,11 +40,24 @@ const message = ref('')
 const actionError = ref('')
 let subjectRequest = 0
 
-const editor = ref<{ mode: 'create' | 'edit'; target: TreeNode } | null>(null)
+const editor = ref<
+    { mode: 'create' | 'edit'; target: TreeNode } | { mode: 'stage' } | null
+>(null)
 const dialogOpen = ref(false)
 const form = ref<FormInstance>()
-const model = reactive<ClassificationDetails>({ name: '', sortOrder: 0 })
-const rules: FormRules<ClassificationDetails> = {
+const model = reactive<ClassificationDetails & { code: string }>({
+    name: '',
+    sortOrder: 0,
+    code: '',
+})
+const rules: FormRules<typeof model> = {
+    code: [
+        {
+            required: true,
+            pattern: /^[A-Za-z0-9]{1,16}$/,
+            message: '请输入 1 至 16 位英文字母或数字。',
+        },
+    ],
     name: [
         {
             required: true,
@@ -88,6 +103,14 @@ async function loadStages() {
     stagesLoading.value = true
     try {
         stages.value = await listStages()
+        if (
+            stageId.value !== undefined &&
+            !stages.value.some((item) => item.id === stageId.value)
+        ) {
+            stageId.value = undefined
+            subjectId.value = undefined
+            subjects.value = []
+        }
     } catch (failure) {
         filtersError.value = taxonomyError(
             failure,
@@ -109,7 +132,11 @@ async function loadSubjects(id: number | undefined) {
     subjectsLoading.value = true
     try {
         const result = await listSubjects(id)
-        if (request === subjectRequest) subjects.value = result
+        if (request === subjectRequest) {
+            subjects.value = result
+            if (!result.some((item) => item.id === subjectId.value))
+                subjectId.value = undefined
+        }
     } catch (failure) {
         if (request === subjectRequest) {
             subjects.value = []
@@ -139,18 +166,15 @@ function changeTreeFilter() {
     void refresh()
 }
 
-function retry() {
+async function retry() {
     filtersError.value = ''
-    if (!stages.value.length) void loadStages()
-    if (stageId.value !== undefined && !subjects.value.length)
-        void loadSubjects(stageId.value)
-    void refresh()
+    actionError.value = ''
+    await loadStages()
+    await loadSubjects(stageId.value)
+    await refresh()
 }
 
-onMounted(() => {
-    void loadStages()
-    void refresh()
-})
+onMounted(retry)
 
 function select(key: string) {
     selectedKey.value = key
@@ -158,21 +182,19 @@ function select(key: string) {
     message.value = ''
 }
 
-function openEditor(mode: 'create' | 'edit') {
-    if (
-        !selected.value ||
-        busy.value ||
-        !taxonomyActions(canWrite.value, selected.value)[mode]
-    )
-        return
-    editor.value = { mode, target: selected.value }
-    model.name =
-        mode === 'edit'
-            ? selected.value.name
-            : selected.value.level === 'stage'
-              ? '语文'
-              : ''
-    model.sortOrder = mode === 'edit' ? selected.value.sortOrder : 0
+function openEditor(mode: 'create' | 'edit' | 'stage') {
+    if (busy.value) return
+    const node = selected.value
+    if (mode === 'stage') {
+        if (!canWrite.value) return
+        editor.value = { mode }
+    } else {
+        if (!node || !taxonomyActions(canWrite.value, node)[mode]) return
+        editor.value = { mode, target: node }
+    }
+    model.name = mode === 'edit' && node ? node.name : ''
+    model.sortOrder = mode === 'edit' && node ? node.sortOrder : 0
+    model.code = ''
     actionError.value = ''
     message.value = ''
     dialogOpen.value = true
@@ -181,19 +203,39 @@ function openEditor(mode: 'create' | 'edit') {
 
 async function save() {
     const entry = editor.value
-    if (!entry || !form.value || saving.value || !canWrite.value) return
-    const { mode, target } = entry
+    if (!entry || !form.value || saving.value) return
+    if (
+        entry.mode === 'stage'
+            ? !canWrite.value
+            : !taxonomyActions(canWrite.value, entry.target)[entry.mode]
+    )
+        return
     saving.value = true
     actionError.value = ''
     try {
         if (!(await form.value.validate().catch(() => false))) return
         const details = { name: model.name.trim(), sortOrder: model.sortOrder }
+        if (entry.mode === 'stage') {
+            const stage = await createStage(details)
+            dialogOpen.value = false
+            stageId.value = undefined
+            subjectId.value = undefined
+            subjects.value = []
+            statusFilter.value = 'all'
+            message.value = '学段已创建。'
+            await loadStages()
+            await refresh(`stage:${stage.id}`)
+            return
+        }
+        const { mode, target } = entry
         const result =
             mode === 'create'
                 ? await createChild(
                       target.level as ParentLevel,
                       target.id,
-                      details,
+                      creatingSubject.value
+                          ? { ...details, code: model.code }
+                          : details,
                   )
                 : await updateClassification(
                       target.level as EditableLevel,
@@ -206,14 +248,66 @@ async function save() {
                 : target.level
         dialogOpen.value = false
         message.value = mode === 'create' ? '分类已创建。' : '分类已保存。'
-        if (creatingSubject.value && stageId.value === target.id)
+        if (mode === 'create' && statusFilter.value === 'disabled')
+            statusFilter.value = 'all'
+        if (creatingSubject.value && stageId.value === target.id) {
+            subjectId.value = undefined
             await loadSubjects(target.id)
+        }
         await refresh(`${level}:${result.id}`)
     } catch (failure) {
         actionError.value = taxonomyError(
             failure,
             '保存分类失败。',
-            '分类创建或修改冲突。请刷新检查科目是否已存在，或父级是否已停用。',
+            entry.mode === 'stage'
+                ? '该学段名称已存在。'
+                : creatingSubject.value
+                  ? '请检查科目编码是否全库唯一、同一学段下是否已有同名科目，以及学段是否启用。'
+                  : '分类保存冲突，请检查父级是否已停用。',
+        )
+    } finally {
+        saving.value = false
+    }
+}
+
+async function removeSelected() {
+    const node = selected.value
+    if (
+        !node ||
+        busy.value ||
+        !canWrite.value ||
+        (node.level !== 'stage' &&
+            node.level !== 'subject' &&
+            node.level !== 'section')
+    )
+        return
+    saving.value = true
+    actionError.value = ''
+    message.value = ''
+    try {
+        await deleteClassification(node.level, node.id)
+        if (node.level === 'stage') {
+            if (stageId.value === node.id) {
+                stageId.value = undefined
+                subjectId.value = undefined
+                subjects.value = []
+            }
+            await loadStages()
+        } else if (node.level === 'subject') {
+            if (subjectId.value === node.id) subjectId.value = undefined
+            await loadSubjects(stageId.value)
+        }
+        await refresh(node.parent?.key ?? null)
+        message.value = '已删除“' + node.name + '”。'
+    } catch (failure) {
+        actionError.value = taxonomyError(
+            failure,
+            '删除失败。',
+            node.level === 'stage'
+                ? '该学段下仍有年级或科目，无法删除。'
+                : node.level === 'subject'
+                  ? '该科目仍有关联板块或题目，无法删除。'
+                  : '该板块下仍有知识点（含已停用），无法删除。',
         )
     } finally {
         saving.value = false
@@ -280,11 +374,19 @@ async function toggleStatus() {
             <el-card shadow="never">
                 <template #header>
                     <div class="tree-heading">
-                        <strong>分类树</strong
-                        ><el-button
-                            link
+                        <strong>分类树</strong>
+                        <el-button
+                            v-if="canWrite"
                             type="primary"
-                            :loading="loading"
+                            :disabled="busy"
+                            @click="openEditor('stage')"
+                            >新增学段</el-button
+                        ><el-button
+                            plain
+                            type="primary"
+                            :loading="
+                                loading || stagesLoading || subjectsLoading
+                            "
                             :disabled="saving || changingStatus"
                             @click="retry"
                             >刷新</el-button
@@ -351,7 +453,21 @@ async function toggleStatus() {
                     :selected-key="selectedKey"
                     @select="select"
                 />
-                <p v-else-if="!error">当前筛选条件下没有分类。</p>
+                <el-alert
+                    v-else-if="
+                        !canWrite &&
+                        !stagesLoading &&
+                        !stages.length &&
+                        !error &&
+                        !filtersError
+                    "
+                    type="info"
+                    :closable="false"
+                    title="暂无可管理的分类。请联系管理员分配上传或审核范围后点击刷新。"
+                />
+                <p v-else-if="!error && !stagesLoading">
+                    当前筛选条件下没有分类。
+                </p>
             </el-card>
             <el-card shadow="never">
                 <template #header><strong>分类详情</strong></template>
@@ -363,6 +479,7 @@ async function toggleStatus() {
                     @create="openEditor('create')"
                     @edit="openEditor('edit')"
                     @status="toggleStatus"
+                    @remove="removeSelected"
                 />
                 <p v-else>选择左侧分类查看详情。</p>
             </el-card>
@@ -370,7 +487,15 @@ async function toggleStatus() {
         <el-dialog
             v-if="editor"
             v-model="dialogOpen"
-            :title="editor.mode === 'edit' ? '编辑分类' : '新增分类'"
+            :title="
+                editor.mode === 'stage'
+                    ? '新增学段'
+                    : creatingSubject
+                      ? '新增科目'
+                      : editor.mode === 'edit'
+                        ? '编辑分类'
+                        : '新增分类'
+            "
             width="min(92vw, 32rem)"
             :close-on-click-modal="!saving"
             :close-on-press-escape="!saving"
@@ -395,11 +520,35 @@ async function toggleStatus() {
                 :disabled="saving"
                 @submit.prevent="save"
             >
-                <el-form-item label="分类名称" prop="name">
+                <el-form-item
+                    :label="
+                        creatingSubject
+                            ? '科目名称'
+                            : editor.mode === 'stage'
+                              ? '学段名称'
+                              : '分类名称'
+                    "
+                    prop="name"
+                >
                     <el-input
                         v-model="model.name"
                         maxlength="100"
-                        :readonly="creatingSubject"
+                        :placeholder="
+                            creatingSubject
+                                ? '请输入科目名称，如数学、英语'
+                                : '请输入分类名称'
+                        "
+                    />
+                </el-form-item>
+                <el-form-item
+                    v-if="creatingSubject"
+                    label="科目编码"
+                    prop="code"
+                >
+                    <el-input
+                        v-model.trim="model.code"
+                        maxlength="16"
+                        placeholder="如 GZMath，全库唯一，区分大小写"
                     />
                 </el-form-item>
                 <el-form-item label="显示排序" prop="sortOrder">

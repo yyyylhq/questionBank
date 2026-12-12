@@ -5,6 +5,8 @@ import {
     createUser,
     getUser,
     getUserRoles,
+    getSubjectScopes,
+    replaceSubjectScopes,
     listRoles,
     listUsers,
     replaceUserRoles,
@@ -53,6 +55,8 @@ it('IAM 管理与改密请求使用实际 Controller 路径和 DTO 字段', asyn
     await updateUserStatus(42, false)
     await getUserRoles(42)
     await replaceUserRoles(42, [])
+    await getSubjectScopes(42)
+    await replaceSubjectScopes(42, { upload: [1, 4], review: [2] })
     await listRoles()
     await expect(changePassword(passwordChange)).resolves.toBeNull()
     expect(calls).toEqual([
@@ -63,6 +67,13 @@ it('IAM 管理与改密请求使用实际 Controller 路径和 DTO 字段', asyn
         ['patch', '/users/42/status', undefined, { active: false }],
         ['get', '/users/42/roles', undefined, undefined],
         ['put', '/users/42/roles', undefined, { roleIds: [] }],
+        ['get', '/users/42/subject-scopes', undefined, undefined],
+        [
+            'put',
+            '/users/42/subject-scopes',
+            undefined,
+            { upload: [1, 4], review: [2] },
+        ],
         ['get', '/roles', undefined, undefined],
         ['post', '/auth/change-password', undefined, passwordChange],
     ])

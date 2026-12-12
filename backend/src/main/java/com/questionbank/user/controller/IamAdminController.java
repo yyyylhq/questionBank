@@ -5,6 +5,7 @@ import java.util.List;
 import com.questionbank.common.ApiResponse;
 import com.questionbank.user.dto.IamDtos;
 import com.questionbank.user.service.IamUserService;
+import com.questionbank.user.service.SubjectScopeService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -33,7 +34,10 @@ public class IamAdminController {
 
     private final IamUserService users;
 
-    public IamAdminController(IamUserService users) {
+    private final SubjectScopeService scopes;
+
+    public IamAdminController(IamUserService users, SubjectScopeService scopes) {
+        this.scopes = scopes;
         this.users = users;
     }
 
@@ -79,6 +83,18 @@ public class IamAdminController {
                                                             @PathVariable @Positive long id,
                                                             @Valid @RequestBody IamDtos.ReplaceRoles request) {
         return ApiResponse.success(users.replaceRoles(Long.parseLong(jwt.getSubject()), id, request.roleIds()));
+    }
+
+    @GetMapping("/users/{id}/subject-scopes")
+    public ApiResponse<IamDtos.SubjectScopes> scopes(@PathVariable @Positive long id) {
+        users.get(id);
+        return ApiResponse.success(scopes.get(id));
+    }
+
+    @PutMapping("/users/{id}/subject-scopes")
+    public ApiResponse<IamDtos.SubjectScopes> replaceScopes(@AuthenticationPrincipal Jwt jwt,
+            @PathVariable @Positive long id, @Valid @RequestBody IamDtos.SubjectScopes request) {
+        return ApiResponse.success(scopes.replace(Long.parseLong(jwt.getSubject()), id, request));
     }
 
     @GetMapping("/roles")

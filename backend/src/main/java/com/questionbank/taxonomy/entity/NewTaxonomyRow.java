@@ -3,12 +3,12 @@ package com.questionbank.taxonomy.entity;
 public final class NewTaxonomyRow {
 
     private Long id;
-    private final long parentId;
+    private final Long parentId;
     private final String code;
     private final String name;
     private final long sortOrder;
 
-    public NewTaxonomyRow(long parentId, String code, String name, long sortOrder) {
+    public NewTaxonomyRow(Long parentId, String code, String name, long sortOrder) {
         this.parentId = parentId;
         this.code = code;
         this.name = name;
@@ -23,7 +23,7 @@ public final class NewTaxonomyRow {
         this.id = id;
     }
 
-    public long getParentId() {
+    public Long getParentId() {
         return parentId;
     }
 

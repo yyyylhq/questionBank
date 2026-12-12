@@ -7,6 +7,7 @@ import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.UUID;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
@@ -20,8 +21,11 @@ import com.questionbank.taxonomy.entity.TaxonomyRow;
 import com.questionbank.taxonomy.mapper.TaxonomyLevel;
 import com.questionbank.taxonomy.mapper.TaxonomyMapper;
 import org.springframework.context.annotation.Profile;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DuplicateKeyException;
+import com.questionbank.taxonomy.dto.TaxonomyDtos;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
@@ -32,7 +36,7 @@ import org.springframework.web.server.ResponseStatusException;
 public class TaxonomyService {
 
     private static final BigInteger MAX_SEQUENCE = BigInteger.TWO.pow(64).subtract(BigInteger.ONE);
-    private static final Pattern ROOT_CODE = Pattern.compile("[A-Za-z]");
+    private static final Pattern ROOT_CODE = Pattern.compile(TaxonomyDtos.SUBJECT_CODE);
     private static final Pattern NUMBER = Pattern.compile("0|[1-9][0-9]{0,19}");
     private final TaxonomyMapper mapper;
 
@@ -40,31 +44,35 @@ public class TaxonomyService {
         this.mapper = mapper;
     }
 
-    public List<Node> stages(Boolean active) {
-        return mapper.list(TaxonomyLevel.STAGE, null, active).stream().map(Node::from).toList();
+    public List<Node> stages(Boolean active, Long viewer) {
+        return mapper.list(TaxonomyLevel.STAGE, null, active, viewer).stream().map(Node::from).toList();
     }
 
-    public List<Node> children(TaxonomyLevel level, long parentId, Boolean active) {
+    public List<Node> children(TaxonomyLevel level, long parentId, Boolean active, Long viewer) {
         var path = readPath(level.parent(), parentId);
         if (Boolean.TRUE.equals(active) && path.stream().anyMatch(row -> !row.active())) {
             return List.of();
         }
-        return mapper.list(level, parentId, active).stream().map(Node::from).toList();
+        if (viewer != null && level != TaxonomyLevel.SUBJECT
+                && mapper.grantedSubject(viewer, path.get(1).id(), false) == null) {
+            return List.of();
+        }
+        return mapper.list(level, parentId, active, viewer).stream().map(Node::from).toList();
     }
 
-    public SectionPage sections(Long subjectId, Boolean active, long page, long size) {
-        var result = mapper.pageSections(Page.of(page, size), subjectId, active, Boolean.TRUE.equals(active));
+    public SectionPage sections(Long subjectId, Boolean active, long page, long size, Long viewer) {
+        var result = mapper.pageSections(Page.of(page, size), subjectId, active, Boolean.TRUE.equals(active), viewer);
         return new SectionPage(result.getRecords().stream().map(Node::from).toList(), page, size, result.getTotal());
     }
 
-    public List<TreeNode> tree(Long stageId, Long subjectId, Boolean active) {
+    public List<TreeNode> tree(Long stageId, Long subjectId, Boolean active, Long viewer) {
         boolean enabledOnly = Boolean.TRUE.equals(active);
         boolean inactiveOnly = Boolean.FALSE.equals(active);
-        var roots = mapper.treeRows(TaxonomyLevel.STAGE, stageId, subjectId, enabledOnly);
+        var roots = mapper.treeRows(TaxonomyLevel.STAGE, stageId, subjectId, enabledOnly, viewer);
         var children = new EnumMap<TaxonomyLevel, Map<Long, List<TaxonomyRow>>>(TaxonomyLevel.class);
         for (var level : TaxonomyLevel.values()) {
             if (level != TaxonomyLevel.STAGE) {
-                children.put(level, mapper.treeRows(level, stageId, subjectId, enabledOnly).stream()
+                children.put(level, mapper.treeRows(level, stageId, subjectId, enabledOnly, viewer).stream()
                         .collect(Collectors.groupingBy(TaxonomyRow::parentId)));
             }
         }
@@ -73,20 +81,42 @@ public class TaxonomyService {
     }
 
     @Transactional
-    public Node createSubject(long stageId, Details details) {
+    public Node createStage(Details details) {
+        String code = UUID.randomUUID().toString().replace("-", "").substring(0, 16);
+        return insert(TaxonomyLevel.STAGE, null, code, details);
+    }
+
+    @Transactional
+    public Node createSubject(long stageId, Details details, String code) {
         var stage = lockPath(TaxonomyLevel.STAGE, stageId).getFirst();
         requireEnabled(List.of(stage));
-        String code = subjectCode(stage.code(), details.name());
-        if (mapper.existsSubjectCode(code)) {
-            throw conflict("Subject code is already in use");
+        if (code == null || !ROOT_CODE.matcher(code).matches()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid subject code");
         }
         return insert(TaxonomyLevel.SUBJECT, stageId, code, details);
     }
 
     @Transactional
-    public Node createChild(TaxonomyLevel level, long parentId, Details details) {
+    public void deleteEmpty(TaxonomyLevel level, long id) {
+        if (level != TaxonomyLevel.STAGE && level != TaxonomyLevel.SUBJECT && level != TaxonomyLevel.SECTION) {
+            throw new IllegalArgumentException("Only stages, subjects and sections can be deleted");
+        }
+        lockPath(level, id);
+        // Restrictive foreign keys protect all references, including inactive children.
+        try {
+            mapper.deleteEmpty(level, id);
+        } catch (DataIntegrityViolationException exception) {
+            throw conflict("Classification is referenced");
+        }
+    }
+
+    @Transactional
+    public Node createChild(TaxonomyLevel level, long parentId, Details details, Long viewer) {
         var parentLevel = level.parent();
         var path = lockPath(parentLevel, parentId);
+        if (viewer != null && mapper.grantedSubject(viewer, path.get(1).id(), true) == null) {
+            throw new AccessDeniedException("Subject outside assigned scope");
+        }
         requireEnabled(path);
         var parent = path.getLast();
         var next = parent.nextChildNo();
@@ -119,7 +149,7 @@ public class TaxonomyService {
         return new Node(node.id(), node.parentId(), node.code(), node.name(), node.sortOrder(), active);
     }
 
-    private Node insert(TaxonomyLevel level, long parentId, String code, Details details) {
+    private Node insert(TaxonomyLevel level, Long parentId, String code, Details details) {
         long sortOrder = details.sortOrder() == null ? 0L : details.sortOrder();
         var node = new NewTaxonomyRow(parentId, code, details.name().strip(), sortOrder);
         try {
@@ -170,14 +200,6 @@ public class TaxonomyService {
             }
         }
         throw conflict("Classification code does not match its parent path");
-    }
-
-    static String subjectCode(String stageCode, String name) {
-        if ("语文".equals(name.strip())) {
-            if ("SENIOR".equals(stageCode)) return "A";
-            if ("JUNIOR".equals(stageCode)) return "a";
-        }
-        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "No approved subject code for this stage and name");
     }
 
     private static void requireEnabled(List<TaxonomyRow> path) {

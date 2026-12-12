@@ -19,6 +19,7 @@ class QuestionBank {
     record Filter(String keyword, Long stageId, Long subjectId, Long gradeId, Long sectionId, Long pointId,
                   Long primaryCategoryId, Long secondaryCategoryId, Integer sourceYear, Long schoolId,
                   BigDecimal minDifficulty, BigDecimal maxDifficulty, Long typeId, Integer page) {}
+    record FilterOption(String id, String name) {}
     record Hit(String id, String text, String stage, String subject, String grade, String category,
                String type, Integer year, String school, BigDecimal difficulty) {}
     record Results(List<Hit> entries, long total, int page) {}
@@ -30,6 +31,31 @@ class QuestionBank {
     QuestionBank(JdbcClient db, JsonMapper json) {
         this.db = db;
         this.json = json;
+    }
+
+    @Transactional(readOnly = true)
+    List<List<FilterOption>> classificationPaths() {
+        return db.sql("""
+                SELECT e.id,e.name,s.id,s.name,k.id,k.name,p.id,p.name,c.id,c.name
+                FROM question_category c
+                JOIN knowledge_point p ON p.id=c.knowledge_point_id
+                JOIN knowledge_section k ON k.id=p.knowledge_section_id
+                JOIN subject s ON s.id=k.subject_id JOIN education_stage e ON e.id=s.stage_id
+                JOIN (
+                    SELECT v.primary_category_id AS category_id FROM question q
+                    JOIN question_version v ON v.id=q.current_version_id
+                    WHERE q.is_deleted=0 AND v.status='APPROVED'
+                    UNION
+                    SELECT x.category_id FROM question q JOIN question_version v ON v.id=q.current_version_id
+                    JOIN question_secondary_category x ON x.question_version_id=v.id
+                    WHERE q.is_deleted=0 AND v.status='APPROVED'
+                ) published ON published.category_id=c.id
+                ORDER BY e.sort_order,e.id,s.sort_order,s.id,k.sort_order,k.id,p.sort_order,p.id,c.sort_order,c.id
+                """).query((r, n) -> {
+                    var path = new ArrayList<FilterOption>();
+                    for (int i = 1; i <= 9; i += 2) path.add(new FilterOption(r.getString(i), r.getString(i + 1)));
+                    return List.copyOf(path);
+                }).list();
     }
 
     @Transactional(readOnly = true)

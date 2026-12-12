@@ -17,6 +17,7 @@ import TaxonomyTree from '../components/TaxonomyTree.vue'
 import { mapTree, taxonomyActions } from './tree'
 import { useTaxonomyTree } from './useTaxonomyTree'
 
+vi.mock('element-plus/es/components/popconfirm/style/css', () => ({}))
 vi.mock('element-plus/es/components/base/style/css', () => ({}))
 vi.mock('element-plus/es/components/button/style/css', () => ({}))
 vi.mock('element-plus/es/components/descriptions/style/css', () => ({}))
@@ -50,7 +51,7 @@ const roots = () => [
     ]),
 ]
 
-it('按后端契约请求学段、科目和树，逐级创建只提交名称及排序', async () => {
+it('按后端契约请求学段、科目和树，仅新增科目时提交手填编码', async () => {
     const calls: unknown[] = []
     http.defaults.adapter = async (config) => {
         calls.push([
@@ -71,7 +72,11 @@ it('按后端契约请求学段、科目和树，逐级创建只提交名称及�
     await listSubjects(2)
     await useTaxonomyTree().refresh({ stageId: 2, subjectId: 4, active: false })
     for (const parent of ['stage', 'subject', 'section', 'point'] as const) {
-        await createChild(parent, 1, { name: '分类', sortOrder: 2 })
+        await createChild(parent, 1, {
+            name: '分类',
+            sortOrder: 2,
+            code: 'Math1',
+        })
     }
     expect(calls).toEqual([
         ['get', '/taxonomy/stages', undefined, undefined],
@@ -91,7 +96,11 @@ it('按后端契约请求学段、科目和树，逐级创建只提交名称及�
             'post',
             '/taxonomy/' + url,
             undefined,
-            { name: '分类', sortOrder: 2 },
+            {
+                name: '分类',
+                sortOrder: 2,
+                ...(url.startsWith('stages/') ? { code: 'Math1' } : {}),
+            },
         ]),
     ])
 })
@@ -112,7 +121,7 @@ it.each(['ADMIN', 'UPLOADER', 'REVIEWER'] as const)(
         const node = mapTree(roots())[0].children[0].children[0]
         const canWrite = role === 'ADMIN'
         expect(taxonomyActions(canWrite, node)).toEqual({
-            create: canWrite,
+            create: true,
             edit: canWrite,
         })
         const html = await renderToString(
@@ -120,7 +129,11 @@ it.each(['ADMIN', 'UPLOADER', 'REVIEWER'] as const)(
         )
         expect(html).toMatch(/<code(?: [^>]*)?>A-0<\/code>/)
         expect(html).not.toContain('<input')
-        for (const action of ['新增知识点', '编辑', '停用'])
+        expect(html).toContain('新增知识点')
+        const stage = mapTree(roots())[0]
+        expect(taxonomyActions(canWrite, stage).create).toBe(canWrite)
+        expect(taxonomyActions(canWrite, stage.children[0]).create).toBe(true)
+        for (const action of ['编辑', '停用', '删除板块'])
             expect(html.includes(action)).toBe(canWrite)
     },
 )

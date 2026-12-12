@@ -17,3 +17,7 @@ springdoc:
         enabled: true
     swagger-ui:
         enabled: true
+
+question-bank:
+    review:
+        reviewer-scope: ${QUESTION_BANK_REVIEW_REVIEWER_SCOPE:BANK_EXCEPT_OWN}

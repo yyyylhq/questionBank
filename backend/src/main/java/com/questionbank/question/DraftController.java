@@ -19,20 +19,25 @@ class DraftController {
         this.drafts = drafts;
     }
 
+    @GetMapping("/upload-subjects")
+    ApiResponse<List<Long>> uploadSubjects(JwtAuthenticationToken actor) {
+        return ApiResponse.success(drafts.uploadSubjects(user(actor), ImageController.hasRole(actor, "ADMIN")));
+    }
+
     @GetMapping("/lookups")
     ApiResponse<Drafts.Lookups> lookups() {
         return ApiResponse.success(drafts.lookups());
     }
 
     @GetMapping
-    ApiResponse<List<Drafts.Summary>> mine(@RequestParam(defaultValue = "1") int page, @RequestParam(required = false) String status,
+    ApiResponse<List<Drafts.Summary>> mine(@RequestParam(required = false) Integer page, @RequestParam(required = false) String status,
                                            JwtAuthenticationToken actor) {
-        return ApiResponse.success(drafts.mine(user(actor), page, status));
+        return ApiResponse.success(drafts.mine(user(actor), ImageController.hasRole(actor, "ADMIN"), page, status));
     }
 
     @PostMapping
     ApiResponse<Drafts.Draft> create(@RequestBody Drafts.Body body, JwtAuthenticationToken actor) {
-        return ApiResponse.success(drafts.create(user(actor), body));
+        return ApiResponse.success(drafts.create(user(actor), ImageController.hasRole(actor, "ADMIN"), body));
     }
 
     @GetMapping("/{question}/versions/{version}")

@@ -17,17 +17,21 @@ public interface TaxonomyMapper {
                      @Param("exclusive") boolean exclusive);
 
     List<TaxonomyRow> list(@Param("level") TaxonomyLevel level, @Param("parentId") Long parentId,
-                           @Param("active") Boolean active);
+                           @Param("active") Boolean active, @Param("viewer") Long viewer);
 
     List<TaxonomyRow> treeRows(@Param("level") TaxonomyLevel level, @Param("stageId") Long stageId,
-                              @Param("subjectId") Long subjectId, @Param("enabledOnly") boolean enabledOnly);
+                              @Param("subjectId") Long subjectId, @Param("enabledOnly") boolean enabledOnly,
+                              @Param("viewer") Long viewer);
 
     IPage<TaxonomyRow> pageSections(Page<TaxonomyRow> page, @Param("subjectId") Long subjectId,
-                                    @Param("active") Boolean active, @Param("enabledPathOnly") boolean enabledPathOnly);
+                                    @Param("active") Boolean active, @Param("enabledPathOnly") boolean enabledPathOnly,
+                                    @Param("viewer") Long viewer);
+
+    Long grantedSubject(@Param("viewer") long viewer, @Param("subjectId") long subjectId, @Param("lock") boolean lock);
 
     Long lockEnabledChild(@Param("level") TaxonomyLevel level, @Param("parentId") long parentId);
 
-    boolean existsSubjectCode(@Param("code") String code);
+    int deleteEmpty(@Param("level") TaxonomyLevel level, @Param("id") long id);
 
     int insert(@Param("level") TaxonomyLevel level, @Param("node") NewTaxonomyRow node);
 

@@ -120,7 +120,7 @@ onMounted(async () => {
                 <el-table-column label="操作">
                     <template #default="{ row }">
                         <el-button
-                            link
+                            plain
                             type="danger"
                             :disabled="!!cleanupId"
                             @click="reclaim(row.id)"
